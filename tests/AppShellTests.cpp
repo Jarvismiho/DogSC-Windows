@@ -497,7 +497,11 @@ class AppShellTests : public QObject {
         QVERIFY(menu);
         QTRY_VERIFY(menu->isVisible());
         QVERIFY2(menu->width() >= 162 && menu->width() <= 240, qPrintable(QString::number(menu->width())));
-        QVERIFY2(menu->height() > 150 && menu->height() < 360, qPrintable(QString::number(menu->height())));
+        // The tray has nine commands, two separators and two 6 px margins.
+        // A nonempty recent list contributes another separator and up to four rows.
+        const int recent = std::min(4, int(shell.recentProjects().size()));
+        const int recovered = std::min(2, int(shell.recoverableProjects().size()));
+        QCOMPARE(menu->height(), 12 + 30 * (9 + recent + recovered) + 9 * (2 + (recent > 0)));
         QCOMPARE(menu->y() + menu->height(), 600);
         auto *guide = findItem(menu->contentItem(), QStringLiteral("tray.guide"));
         QVERIFY(guide && findItem(menu->contentItem(), QStringLiteral("tray.openEditor")) &&

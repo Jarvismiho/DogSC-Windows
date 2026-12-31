@@ -210,6 +210,116 @@ class EditorWindowTests : public QObject {
         QVERIFY(editor.editorStore()->project().timeline.subtitleCues.isEmpty());
     }
 
+    void liveMultiEdit() {
+        const QString folder = qEnvironmentVariable("DOGSC_QA_MULTI");
+        if (folder.isEmpty())
+            QSKIP("Opt-in: disposable recording copy and logged-in AI provider");
+        const QString pkg = folder + "/edit.dogscproject";
+        QVERIFY(QFileInfo::exists(folder + "/fixture.qa"));
+        QSettings settings(folder + "/qa.ini", QSettings::IniFormat);
+        AppPreferences prefs(&settings);
+        prefs.setExportDirectory(folder);
+        const auto provider = qEnvironmentVariable("DOGSC_QA_PROVIDER", "codex");
+        const bool multi = qEnvironmentVariableIsSet("DOGSC_QA_MULTICUT");
+        prefs.setAiProvider(provider);
+        if (provider == "customCli")
+            prefs.setAiCustomCliCommand(qEnvironmentVariable("DOGSC_QA_CLI"));
+        prefs.setAgentBridgeEnabled(true);
+        EditorWindowController editor(&prefs, folder);
+        auto *ai = editor.aiAssistant();
+        ai->bridge()->setDiscoveryFileOverride(folder + "/local-bridge.json");
+        editor.openProject(pkg);
+        QTRY_VERIFY_WITH_TIMEOUT(editor.canPlay(), 30000);
+        auto *store = editor.editorStore();
+        auto *tl = editor.timeline();
+        QVERIFY(ai->bridge()->isRunning());
+        const double original = tl->duration();
+        const auto start = store->project();
+        const auto snapshot = [&](QString name) {
+            QFile f(folder + "/" + name + ".json");
+            if (f.open(QIODevice::WriteOnly))
+                f.write(QJsonDocument(ai->bridge()->timelineSnapshotJson()).toJson());
+        };
+        snapshot("before");
+        const auto nonce = QUuid::createUuid().toString(QUuid::Id128).left(7);
+        qInfo() << "Baseline seconds" << original << "challenge" << nonce;
+        const QString request = multi ?
+            QStringLiteral("请实际剪辑这个48秒的模拟考题测试副本，保留所有原画面。先在原时间6、14、30秒分割，"
+                "将第2段调为2倍速，然后按变速后的时间线添加以下内容。"
+                "第1秒加2秒的lowerThird动效标题“模拟考题”；第4秒、11秒、27秒各加时长2秒的字幕，"
+                "文字依次为“审题”、“作答”、“复核”；在8秒及22秒分别加1.5秒的1.6和1.8倍缩放；"
+                "在17秒加2秒的待办范围标记，名称为复查%1。完成后简述实际剪辑结果。").arg(nonce)
+            : QStringLiteral("在这个合成视频测试项目第1秒添加时长2秒字幕“测试%1”，再于第4秒添加时长1秒的1.5倍缩放。").arg(nonce);
+        // Only give the model the user's task. Action syntax must come from DogSC.
+        ai->sendPrompt(request);
+        QTRY_VERIFY_WITH_TIMEOUT(!ai->isBusy(), 240000);
+        snapshot("after");
+        const auto last = ai->messages().last().toMap()["text"].toString().trimmed();
+        qInfo() << "Answer length" << last.size() << "revision" << store->revision();
+        const auto edited = store->project();
+        const auto &t = edited.timeline;
+        qInfo() << "Result" << tl->duration() << tl->primarySegments().size()
+                << t.subtitleCues.size() << t.zoomClips.size() << t.animationClips.size()
+                << edited.recordingMarkers.size() << "AI undo" << ai->canUndoLastEdit();
+        QCOMPARE(t.subtitleCues.size(), multi ? 3 : 1);
+        QCOMPARE(t.zoomClips.size(), multi ? 2 : 1);
+        if (multi) {
+            QCOMPARE(tl->primarySegments().size(), 4);
+            QVERIFY(std::abs(tl->duration() - 44.) < .04);
+            QCOMPARE(t.animationClips.size(), 1);
+            QCOMPARE(edited.recordingMarkers.size(), 1);
+            QVERIFY(edited.recordingMarkers.first().label.contains(nonce));
+            QCOMPARE(edited.recordingMarkers.first().kind, "note");
+            QCOMPARE(t.animationClips.first().title, QStringLiteral("模拟考题"));
+            QCOMPARE(t.subtitleCues.at(1).text, QStringLiteral("作答"));
+            QCOMPARE(t.subtitleCues.at(2).timing.startTime, 27.);
+            QCOMPARE(t.zoomClips.at(1).scale, 1.8);
+        } else {
+            QVERIFY(t.subtitleCues.first().text.contains(nonce));
+            QCOMPARE(t.subtitleCues.first().timing.startTime, 1.);
+            QCOMPARE(t.subtitleCues.first().timing.duration, 2.);
+            QCOMPARE(t.zoomClips.first().startTime, 4.);
+            QCOMPARE(t.zoomClips.first().endTime, 5.);
+            QCOMPARE(t.zoomClips.first().scale, 1.5);
+            QVERIFY(!last.contains("OpenAI Codex v"));
+        }
+        QVERIFY(store->canUndo());
+        QVERIFY(ai->canUndoLastEdit());
+        ai->undoLastAiEdit();
+        snapshot("undo");
+        QVERIFY(store->project().timeline == start.timeline);
+        QVERIFY(store->project().recordingMarkers == start.recordingMarkers);
+        QVERIFY(store->redo());
+        QVERIFY(store->project().timeline == edited.timeline);
+        editor.saveNow();
+        QTRY_VERIFY_WITH_TIMEOUT(!editor.editorStore()->project().timeline.subtitleCues.isEmpty(), 5000);
+        QTest::qWait(1200);
+        if (!multi)
+            return;
+        bool closed = false;
+        editor.closeForReplacement([&](bool ok) {closed = ok;});
+        QTRY_VERIFY_WITH_TIMEOUT(closed, 15000);
+        editor.openProject(pkg);
+        QTRY_VERIFY_WITH_TIMEOUT(editor.canPlay(), 30000);
+        snapshot("reopen");
+        QCOMPARE(editor.editorStore()->project().timeline.subtitleCues.size(), 3);
+        QCOMPARE(editor.editorStore()->project().recordingMarkers.size(), 1);
+        QVERIFY(std::abs(editor.timeline()->duration()-44.) < .04);
+        auto *exp = editor.exporter();
+        exp->openFullExport();
+        exp->setOutputDirectory(folder);
+        exp->setResolution("source");
+        exp->setFrameRate(30);
+        exp->setVideoCodec("h264");
+        exp->setOutputKind("video");
+        QVERIFY(exp->setOutputBaseName("timeline-QA"));
+        QTRY_VERIFY_WITH_TIMEOUT(exp->canStartExport(), 20000);
+        exp->startExport();
+        QTRY_VERIFY_WITH_TIMEOUT(!exp->isExporting(), 240000);
+        QVERIFY2(QFileInfo(exp->outputPath()).size()>50000,qPrintable(exp->errorMessage()));
+        qInfo() << "Export bytes" << QFileInfo(exp->outputPath()).size();
+    }
+
     void liveCodexConversation() {
         if (!qEnvironmentVariableIsSet("DOGSC_LIVE_CODEX"))
             QSKIP("Opt-in: real Codex requests using a disposable empty project");
@@ -2809,15 +2919,34 @@ class EditorWindowTests : public QObject {
         const QString titlePngPath = QDir(pkg).filePath(titleClip.relativePath);
         QVERIFY(QFileInfo::exists(titlePngPath));
 
+        const QImage originalTitle(titlePngPath);
+        QVERIFY(!originalTitle.isNull());
+        QFile openPreview(titlePngPath);
+        QVERIFY(openPreview.open(QIODevice::ReadOnly));
         tl->selectOverlay(QStringLiteral("sticker"), titleId);
         QVariantMap patch;
         patch.insert(QStringLiteral("text"), QStringLiteral("更新后的标题"));
         patch.insert(QStringLiteral("subtitle"), QStringLiteral("带字形阴影"));
         patch.insert(QStringLiteral("glyphShadowEnabled"), true);
+        QVERIFY(editor.editorStore()->selection());
+        QCOMPARE(editor.editorStore()->selection()->kind, EditorSelection::Kind::sticker);
+        QCOMPARE(editor.editorStore()->selection()->id, titleId);
         QVERIFY(insp->updateSelectedTitleSpec(patch));
         QCOMPARE(editor.editorStore()->project().timeline.stickerClips.first().titleSpec->text,
                  QStringLiteral("更新后的标题"));
-        QVERIFY(QFileInfo::exists(titlePngPath));
+        const auto currentTitlePath = [&]() {
+            return QDir(pkg).filePath(editor.editorStore()->project().timeline.stickerClips.first().relativePath);
+        };
+        const auto nextPath = currentTitlePath();
+        QVERIFY(nextPath != titlePngPath);
+        const QImage nextTitle(nextPath);
+        QVERIFY(!nextTitle.isNull() && nextTitle != originalTitle);
+        QVERIFY(editor.editorStore()->undo());
+        QCOMPARE(currentTitlePath(), titlePngPath);
+        QCOMPARE(QImage(currentTitlePath()), originalTitle);
+        QVERIFY(editor.editorStore()->redo());
+        QCOMPARE(currentTitlePath(), nextPath);
+        QCOMPARE(QImage(currentTitlePath()), nextTitle);
 
         // 4. HTML Motion live text & color swatch editing.
         AnimationClip htmlClip;

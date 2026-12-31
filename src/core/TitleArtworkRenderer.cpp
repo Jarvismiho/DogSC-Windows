@@ -1,6 +1,10 @@
 #include "TitleArtworkRenderer.h"
+#include <QBuffer>
+#include <QCryptographicHash>
 #include <QDir>
+#include <QSaveFile>
 #include <QFileInfo>
+#include <QFile>
 #include <QFont>
 #include <QFontMetricsF>
 #include <QPainter>
@@ -362,6 +366,32 @@ QImage TitleArtworkRenderer::render(const EditableTitleSpec &spec, int maxWidth)
     }
     painter.end();
     return canvas;
+}
+
+QString TitleArtworkRenderer::storeArtwork(const EditableTitleSpec &spec, const QString &packagePath) {
+    if (packagePath.isEmpty())
+        return {};
+    QBuffer png;
+    if (!png.open(QIODevice::WriteOnly) || !render(spec).save(&png, "PNG"))
+        return {};
+
+    // A preview may keep the old PNG open on Windows. Immutable filenames
+    // also give undo/redo and the preview cache the right image for each edit.
+    const auto key = QCryptographicHash::hash(png.data(), QCryptographicHash::Sha256).toHex();
+    const auto relative = QStringLiteral("media/titles/%1.png").arg(QString::fromLatin1(key));
+    const QDir package(packagePath);
+    if (!package.mkpath(QStringLiteral("media/titles")))
+        return {};
+    const auto path = package.filePath(relative);
+    QFile existing(path);
+    if (existing.open(QIODevice::ReadOnly) && existing.size() == png.size() &&
+        existing.readAll() == png.data())
+        return relative;
+    existing.close();
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(png.data()) != png.size() || !file.commit())
+        return {};
+    return relative;
 }
 
 bool TitleArtworkRenderer::writePng(const EditableTitleSpec &spec, const QString &outputPath,

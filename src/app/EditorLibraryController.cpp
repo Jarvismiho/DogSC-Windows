@@ -1051,9 +1051,8 @@ QString EditorLibraryController::insertTitlePreset(const QString &presetId, cons
         const EditableTitleSpec spec = TitleArtworkRenderer::defaultSpecForPreset(presetId, text);
         StickerClip clip;
         clip.titleSpec = spec;
-        clip.relativePath = QStringLiteral("media/titles/%1.png").arg(clip.id.toLower());
-        const QString absPath = QDir(m_packagePath).filePath(clip.relativePath);
-        if (!TitleArtworkRenderer::writePng(spec, absPath)) {
+        clip.relativePath = TitleArtworkRenderer::storeArtwork(spec, m_packagePath);
+        if (clip.relativePath.isEmpty()) {
             emit errorOccurred(QStringLiteral("生成标题贴图失败。"));
             return {};
         }

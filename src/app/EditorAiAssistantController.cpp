@@ -687,7 +687,7 @@ void EditorAiAssistantController::sendCliPrompt(const QString &prompt) {
     QString program;
     QStringList args;
     const QString cliExe = cliPath();
-    const bool codex = prov == "codex";
+    bool codex = prov == "codex";
     const QString bridgeHint =
         QStringLiteral("[DogSC Agent Bridge 已连接]\n"
                        "环境变量已注入 DOGSC_BRIDGE_URL=%1、DOGSC_BRIDGE_TOKEN、DOGSC_BRIDGE_FILE=%2%3\n"
@@ -740,7 +740,16 @@ void EditorAiAssistantController::sendCliPrompt(const QString &prompt) {
         }
         program = tokens.first();
         args = tokens.mid(1);
-        args << bridgeHint;
+        // Keep the user's model flags, but use the built-in stdin and stdout
+        // protocol for a custom "codex exec" as well. stderr echoes the prompt.
+        codex = QFileInfo(program).completeBaseName().compare("codex", Qt::CaseInsensitive) == 0
+                && args.value(0) == "exec";
+        if (codex) {
+            if (args.last() != "-")
+                args << "-";
+        } else {
+            args << bridgeHint;
+        }
     }
 
     appendMessage(QStringLiteral("assistant"), QStringLiteral("正在连接 %1…").arg(prov));
@@ -756,7 +765,13 @@ void EditorAiAssistantController::sendCliPrompt(const QString &prompt) {
         QString input = tr("你是 DogSC 剪辑助手。聊天时直接回答，无需调用工具或读取文件。");
         if (m_bridge && m_bridge->isRunning())
             input += tr("仅当用户明确要求操作工程时，使用环境变量 DOGSC_CLI_PATH 指定的程序访问工程，"
-                        "先读取 timeline 和 revision，再按用户要求修改，保留手动字幕。不要输出密钥。");
+                        "只通过该工具操作，不直接读写工程文件。不要输出密钥。"
+                        "先运行 timeline 查看当前 revision。将含 revision 和 actions 数组的 JSON 以 UTF-8 "
+                        "从标准输入交给 action 子命令，同一剪辑请求尽量一次提交，随后用 timeline 核对。"
+                        "动作对象的 type 和常用字段为 splitSegment(time), setSegmentRate(index,rate), "
+                        "addSubtitle(startTime,duration,text), addZoom(startTime,duration,scale), "
+                        "addAnimation(startTime,duration,template,title), addMarker(start,duration,name,kind)。"
+                        "时间单位为秒，index 从 0 开始，待办标记 kind 为 note。保留手动字幕。");
         input += "\n" + prompt;
         QString history;
         for (int i = std::max(0, int(m_messages.size()) - 8); i < m_messages.size() - 2; ++i) {
@@ -839,6 +854,10 @@ void EditorAiAssistantController::sendCliPrompt(const QString &prompt) {
                 emit stateChanged();
             });
 
+    // Argument-based clients may also read piped input until EOF. Only the
+    // Codex adapter writes a prompt on stdin in its started handler.
+    if (!codex)
+        proc->setStandardInputFile(QProcess::nullDevice());
     proc->start(program, args);
     emit stateChanged();
 }

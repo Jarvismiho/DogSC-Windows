@@ -4658,7 +4658,6 @@ bool EditorInspectorController::updateSelectedTitleSpec(const QVariantMap &patch
         return false;
     const QString id = sel->id;
     bool updated = false;
-    QString renderedRelPath;
     EditableTitleSpec updatedSpec;
     for (const auto &c : m_store->project().timeline.stickerClips) {
         if (c.id == id && c.titleSpec) {
@@ -4690,18 +4689,17 @@ bool EditorInspectorController::updateSelectedTitleSpec(const QVariantMap &patch
                 updatedSpec.glyphShadowEnabled = patch.value(QStringLiteral("glyphShadowEnabled")).toBool();
             if (patch.contains(QStringLiteral("glyphShadowRadius")))
                 updatedSpec.glyphShadowRadius = std::clamp(patch.value(QStringLiteral("glyphShadowRadius")).toDouble(), 0.0, 96.0);
-            renderedRelPath = c.relativePath.isEmpty()
-                                  ? QStringLiteral("media/titles/%1.png").arg(c.id.toLower())
-                                  : c.relativePath;
             updated = true;
             break;
         }
     }
     if (!updated)
         return false;
-    const QString absPath = QDir(m_packagePath).filePath(renderedRelPath);
-    if (!TitleArtworkRenderer::writePng(updatedSpec, absPath))
+    const auto renderedRelPath = TitleArtworkRenderer::storeArtwork(updatedSpec, m_packagePath);
+    if (renderedRelPath.isEmpty()) {
+        emit errorOccurred(QStringLiteral("保存标题图片失败。"));
         return false;
+    }
     mutateTimelineSelection(
         [id, updatedSpec, renderedRelPath](ProjectTimeline &tl) {
             for (auto &c : tl.stickerClips) {

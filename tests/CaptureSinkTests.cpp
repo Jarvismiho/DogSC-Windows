@@ -1,3 +1,5 @@
+#include "core/CameraBeauty.h"
+#include "render/D3D11ImagePipeline.h"
 #include "platform/windows/CaptureMediaSink.h"
 #include "platform/windows/D3D11HardwareAdapter.h"
 #include "platform/windows/DesktopSurfaceMask.h"
@@ -397,7 +399,7 @@ class CaptureSinkTests : public QObject {
             controller.setPaused(false);
             controller.heartbeat();
             // Long enough for several one-second fragments (the crash check below).
-            std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+            std::this_thread::sleep_for(std::chrono::milliseconds(4800));
             result = controller.stop();
         } catch (const std::exception &e) {
             QFAIL(e.what());
@@ -425,11 +427,33 @@ class CaptureSinkTests : public QObject {
             QVERIFY(ProjectStore::isRecoverableProject(finished.session.packagePath));
             QFile screenFile(*finished.recordingPath);
             const qint64 full = screenFile.size();
-            QVERIFY(screenFile.resize(full * 3 / 4));
+            // Cutting a fixed fraction of a variable-bitrate file may destroy
+            // the first and only keyframe. Truncate *inside* the final mdat.
+            QVERIFY(screenFile.open(QIODevice::ReadOnly));
+            QDataStream boxes(&screenFile);
+            boxes.setByteOrder(QDataStream::BigEndian);
+            qint64 cut = 0;
+            int fragments = 0;
+            for (qint64 pos = 0; pos + 8 <= full;) {
+                QVERIFY(screenFile.seek(pos));
+                quint32 size = 0, type = 0;
+                boxes >> size >> type;
+                QVERIFY(size >= 8 && pos + size <= full);
+                if (type == 0x6d646174 && size > 9) {
+                    ++fragments;
+                    cut = pos + size - 1;
+                }
+                pos += size;
+            }
+            screenFile.close();
+            qInfo() << "complete fragments" << fragments << "full / simulated crash" << full << cut;
+            QVERIFY(fragments >= 2 && cut > 0);
+            QVERIFY(screenFile.resize(cut));
             const auto opened =
                 ProjectOpenSnapshot::load(finished.session.packagePath, working.path());
             QVERIFY(opened.wasInterrupted);
-            QVERIFY(QFileInfo(*finished.recordingPath).size() < full * 3 / 4);
+            QVERIFY(QFileInfo(*finished.recordingPath).size() < cut);
+            qInfo() << "recovered bytes" << QFileInfo(*finished.recordingPath).size();
             try {
                 VideoReader recovered(opened.recordingPath);
                 QVERIFY(recovered.duration() > 0.2);
@@ -521,10 +545,16 @@ class CaptureSinkTests : public QObject {
             QSKIP("set DOGSC_TEST_CAMERA=1 to record the first camera");
         const auto cameras = CaptureCatalog::cameras();
         if (cameras.isEmpty()) QSKIP("no camera");
-        if (WindowsCameraRecorder::supportedResolutions(cameras.first().id).isEmpty()) {
+        const auto requested = qEnvironmentVariable("DOGSC_TEST_CAMERA_NAME");
+        const auto device = std::find_if(cameras.cbegin(), cameras.cend(), [&](const auto &item) {
+            return requested.isEmpty() || item.name == requested;
+        });
+        QVERIFY2(device != cameras.cend(), "Requested camera is not in Media Foundation");
+        qInfo() << "Camera under test" << device->name << "default" << (device == cameras.cbegin());
+        if (WindowsCameraRecorder::supportedResolutions(device->id).isEmpty()) {
             WindowsCameraRecorder denied;
             try {
-                denied.start(QDir::temp().filePath("dogsc-denied.mov"), cameras.first().id);
+                denied.start(QDir::temp().filePath("dogsc-denied.mov"), device->id);
             } catch (const CameraRecorderError &e) {
                 if (e.kind == CameraRecorderError::Kind::permissionDenied)
                     QSKIP("camera access is blocked by Windows privacy settings");
@@ -534,18 +564,80 @@ class CaptureSinkTests : public QObject {
         }
         QTemporaryDir dir;
         const QString path = dir.filePath("camera-0001.mov");
+        QImage lastPreview;
+        std::mutex previewMutex;
         WindowsCameraRecorder camera;
+        camera.setPreviewSink([&](const QImage &frame, QSize) {
+            std::lock_guard guard(previewMutex);
+            lastPreview = frame.copy();
+        });
         try {
-            camera.start(path, cameras.first().id);
+            camera.start(path, device->id);
             QVERIFY(camera.recordedSourceTime(1e12));
-            std::this_thread::sleep_for(std::chrono::milliseconds(800));
+            std::this_thread::sleep_for(std::chrono::milliseconds(1800));
             camera.stop();
         } catch (const std::exception &e) {
             QFAIL(e.what());
         }
+        QImage preview;
+        {
+            std::lock_guard guard(previewMutex);
+            preview = lastPreview;
+        }
+        QVERIFY(!preview.isNull());
+        QCOMPARE(applyCameraBeauty(preview, {0., 0.}), preview);
+        const CameraBeautySettings settings{.6, .7};
+        const auto cpu = applyCameraBeauty(preview, settings);
+        QCOMPARE(cpu.size(), preview.size());
+        D3D11ImagePipeline pipeline;
+        pipeline.beginFrame();
+        const auto src = pipeline.uploadFrame(preview);
+        QVERIFY(src.isValid());
+        QCOMPARE(pipeline.applyCameraBeauty(src, {0., 0.}).texture.Get(), src.texture.Get());
+        const auto filtered = pipeline.applyCameraBeauty(src, settings);
+        QVERIFY(filtered.isValid() && filtered.texture.Get() != src.texture.Get());
+        const auto gpu = pipeline.readback(filtered);
+        QCOMPARE(gpu.size(), preview.size());
+        // A lens cover or a frame without skin tones can legitimately produce no changes.
+        int cpuChanged = 0, gpuChanged = 0, minGray = 255, maxGray = 0;
+        for (int y = 0; y < preview.height(); ++y) {
+            for (int x = 0; x < preview.width(); ++x) {
+                const auto original = preview.pixelColor(x, y);
+                minGray = std::min(minGray, qGray(original.rgb()));
+                maxGray = std::max(maxGray, qGray(original.rgb()));
+                cpuChanged += cpu.pixelColor(x, y) != original;
+                gpuChanged += gpu.pixelColor(x, y) != original;
+            }
+        }
+        qInfo() << "Camera preview" << preview.size() << "changed pixels CPU/GPU" << cpuChanged << gpuChanged
+                << "luma range" << minGray << maxGray;
+        // Positive control on a copy, independent of lighting or subject.
+        QImage control = preview.copy();
+        QVERIFY(control.width() >= 32 && control.height() >= 32);
+        const QColor swatch(180, 130, 108);
+        for (int y = 0; y < 32; ++y)
+            for (int x = 0; x < 32; ++x)
+                control.setPixelColor(x, y, swatch);
+        const auto cpuCheck = applyCameraBeauty(control, settings).pixelColor(16, 16);
+        const auto gpuCheck = pipeline.readback(pipeline.applyCameraBeauty(
+            pipeline.uploadFrame(control), settings)).pixelColor(16, 16);
+        qInfo() << "Control red channel, original/CPU/GPU" << swatch.red() << cpuCheck.red() << gpuCheck.red();
+        QVERIFY(cpuCheck.red() > swatch.red());
+        QVERIFY(gpuCheck.red() > swatch.red());
         QCOMPARE(probe(path, {"-select_streams", "v:0", "-show_entries", "stream=codec_name",
                               "-of", "csv=p=0"}),
                  QStringLiteral("h264"));
+        QProcess decode;
+        decode.start("ffmpeg", {"-loglevel", "error", "-i", path, "-vf", "scale=160:90",
+                                "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"});
+        QVERIFY(decode.waitForFinished(15000));
+        QCOMPARE(decode.exitCode(), 0);
+        const auto pixels = decode.readAllStandardOutput();
+        QVERIFY(pixels.size() >= 160 * 90);
+        const auto *data = reinterpret_cast<const unsigned char *>(pixels.constData());
+        const auto range = std::minmax_element(data, data + pixels.size());
+        qInfo() << "Decoded camera video frames" << pixels.size() / (160 * 90)
+                << "luma range" << int(*range.first) << int(*range.second);
         QFile file(path);
         QVERIFY(file.open(QIODevice::ReadOnly));
         QVERIFY2(file.readAll().contains("moof"), "camera recording must be fragmented");
@@ -644,11 +736,11 @@ class CaptureSinkTests : public QObject {
             QSignalSpy editor(&model, &RecorderModel::editorRequested);
             if (take == 1) {
                 // A saved folder that cannot hold projects keeps the card and says why.
-                preferences.setSavedProjectsFolder(root.filePath("blocker"));
-                QVERIFY(QDir(root.filePath("blocker")).removeRecursively());
                 QFile blocker(root.filePath("blocker"));
-                QVERIFY(blocker.open(QIODevice::WriteOnly));
+                QVERIFY(blocker.open(QIODevice::NewOnly | QIODevice::WriteOnly));
                 blocker.close();
+                // Simulate a previously configured path that became a file.
+                preferences.setValue("cn.laogou.dogsc.projects-folder", blocker.fileName());
                 model.saveCompletedRecording();
                 QVERIFY(model.resolvingCompleted());
                 QTRY_VERIFY_WITH_TIMEOUT(!model.resolvingCompleted(), 10000);
