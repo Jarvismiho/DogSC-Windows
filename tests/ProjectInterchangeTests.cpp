@@ -313,6 +313,7 @@ class ProjectInterchangeTests : public QObject {
         auto project = sample();
         const auto stage = qEnvironmentVariable("DOGSC_SWIFT_TEST_STEP");
         RecordingSession package(dir);
+        project.recordingMarkers.first().kind = "done";
         project.timeline.animationClips[0].htmlSource = "<!doctype html><p>跨平台</p>";
         project.timeline.animationClips[0].rotationDegrees = 12.5;
         const auto field = [](const QString &kind, const QJsonValue &value) {
@@ -357,6 +358,7 @@ class ProjectInterchangeTests : public QObject {
             QCOMPARE(reloaded.clips.first().start, .15);
             QCOMPARE(reloaded.clips.first().end, .6);
             check(project);
+            QCOMPARE(project.recordingMarkers.first().kind, "done");
             QCOMPARE(project.recordingMarkers.last().number, 456);
             if (stage == "verify") {
                 QCOMPARE(project.title, "Windows 复核");

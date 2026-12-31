@@ -36,7 +36,10 @@ class WindowsSpeechTranscriber {
                                                          const QString &modelPath = {},
                                                          const QString &language = {},
                                                          QString *errorOut = nullptr,
-                                                         int timeoutMs = 120000);
+                                                         int timeoutMs = 120000,
+                                                         const QString &terms = {});
+
+    static QVector<SubtitleCue> transcribeSenseVoice(const QString &audioPath, QString *errorOut);
 
     // Calls an OpenAI-compatible /audio/transcriptions endpoint (response_format=srt).
     static QVector<SubtitleCue> transcribeWithWhisperApi(const QString &audioPath,

@@ -4,6 +4,9 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QImageReader>
+#include <QSaveFile>
+#include <QStorageInfo>
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -319,6 +322,8 @@ struct WebView2HtmlRenderer::Impl {
     WebView2HtmlRenderer &owner;
     struct Request {
         QString key;
+        QString diskPath;
+        qint64 cacheBudget = 0;
         QString html;
         int width = 512;
         int height = 160;
@@ -345,6 +350,47 @@ struct WebView2HtmlRenderer::Impl {
     quint64 cacheHits = 0;
     quint64 cacheMisses = 0;
     quint64 cacheEvictions = 0;
+    QString diskPrefix;
+    qint64 diskBudget = 0;
+
+    // All filesystem access takes place on the render worker. Keep the work
+    // bounded and reserve space for normal export spans.
+    static QImage loadDisk(const Request &req) {
+        const QFileInfo file(req.diskPath);
+        if (req.diskPath.isEmpty() || !file.isFile() || file.isSymLink() || file.size() > 32 * 1024 * 1024)
+            return {};
+        QImageReader reader(req.diskPath, "png");
+        if (reader.size() != QSize(req.width, req.height))
+            return {};
+        return reader.read().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    }
+    QString measuredRoot;
+    qint64 usedBytes = 0;
+    int writesToMeasure = 0;
+    void storeDisk(const Request &req, const QImage &image) {
+        if (req.diskPath.isEmpty() || image.isNull() || req.cacheBudget <= 0)
+            return;
+        const auto root = QFileInfo(req.diskPath).absolutePath();
+        if (!QDir().mkpath(root) || QFileInfo(root).isSymLink())
+            return;
+        if (measuredRoot != root || writesToMeasure <= 0) {
+            measuredRoot = root;
+            writesToMeasure = 48;
+            usedBytes = 0;
+            for (const auto &f : QDir(root).entryInfoList({"*.dframe"}, QDir::Files | QDir::NoSymLinks))
+                usedBytes += f.size();
+        }
+        --writesToMeasure;
+        if (usedBytes + image.sizeInBytes() > req.cacheBudget ||
+            QStorageInfo(root).bytesAvailable() < 512LL * 1024 * 1024)
+            return;
+        QSaveFile file(req.diskPath);
+        if (file.open(QIODevice::WriteOnly) && image.save(&file, "PNG")) {
+            const qint64 size = file.size();
+            if (size + usedBytes <= req.cacheBudget && file.commit())
+                usedBytes += size;
+        }
+    }
 
     std::mutex lifecycleMutex;
     std::mutex queueMutex;
@@ -708,7 +754,11 @@ struct WebView2HtmlRenderer::Impl {
             if (req) {
                 QImage img = owner.getCachedFrame(req->key);
                 if (img.isNull()) {
-                    img = renderOnWorker(*req);
+                    img = loadDisk(*req);
+                    if (img.isNull()) {
+                        img = renderOnWorker(*req);
+                        storeDisk(*req, img);
+                    }
                     if (!img.isNull())
                         owner.putCachedFrame(req->key, img);
                 }
@@ -912,6 +962,34 @@ QImage WebView2HtmlRenderer::getCachedFrame(const QString &key) {
     return it->second->image;
 }
 
+void WebView2HtmlRenderer::setDiskCache(const QString &root, const QString &prefix, qint64 limit) {
+    std::lock_guard lock(m_impl->cacheMutex);
+    static const QRegularExpression valid("^[a-f0-9]{24}-$");
+    m_impl->diskPrefix = !root.isEmpty() && limit > 0 && valid.match(prefix).hasMatch()
+        ? QDir(root).filePath("motion/" + prefix) : QString{};
+    m_impl->diskBudget = limit;
+}
+
+QImage WebView2HtmlRenderer::recentPreview(const QString &key, double time) {
+    const auto prefix = (key.section('|', 0, 1) + "|").toStdString();
+    std::lock_guard lock(m_impl->cacheMutex);
+    double best = .20;
+    QImage result;
+    for (const auto &entry : m_impl->cacheLru) {
+        if (!entry.key.starts_with(prefix))
+            continue;
+        const auto stored = QString::fromStdString(entry.key);
+        if (key.section('|', 5) != stored.section('|', 5))
+            continue;
+        const double age = time - stored.section('|', 3, 3).toDouble();
+        if (age >= 0 && age < best) {
+            best = age;
+            result = entry.image;
+        }
+    }
+    return result;
+}
+
 void WebView2HtmlRenderer::putCachedFrame(const QString &key, const QImage &image) {
     if (key.isEmpty() || image.isNull())
         return;
@@ -992,6 +1070,15 @@ QImage WebView2HtmlRenderer::requestFrame(const QString &html, int width, int he
         return {};
     auto req = std::make_shared<Impl::Request>();
     req->key = cacheKey;
+    {
+        std::lock_guard lock(m_impl->cacheMutex);
+        if (!m_impl->diskPrefix.isEmpty()) {
+            const auto digest = QCryptographicHash::hash("motion-v1|" + cacheKey.toUtf8(),
+                                                         QCryptographicHash::Sha256).toHex();
+            req->diskPath = m_impl->diskPrefix + QString::fromLatin1(digest) + ".dframe";
+            req->cacheBudget = m_impl->diskBudget;
+        }
+    }
     req->html = html;
     req->width = width;
     req->height = height;

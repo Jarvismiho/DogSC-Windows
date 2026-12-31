@@ -241,7 +241,7 @@ EditorExportRequest make(const QString &editorSessionID, quint64 mediaGeneration
             project.timeline.sourceSequence.segments, project.media,
             *inventories.source.videoTimeRange, inventories.source.audioTimeRange,
             inventories.camera.videoTimeRange, inventories.microphone.audioTimeRange,
-            prepared.pointerEvents, extraDurations);
+            prepared.pointerEvents, extraDurations, inventories.cameraClockTransition);
         // Copy any resolved per-segment path overrides from the prepared plan.
         auto copyOverrides = [](const TimelineMediaPlan &from, TimelineMediaPlan &to) {
             QHash<QString, QString> paths;

@@ -329,7 +329,7 @@ void EditorMediaSession::prepare(const EditorMediaRequest &request) {
                                               *inv.source.videoTimeRange, inv.source.audioTimeRange,
                                               inv.camera.videoTimeRange,
                                               inv.microphone.audioTimeRange, request.pointerEvents,
-                                              extraDurations);
+                                              extraDurations, inv.cameraClockTransition);
                 // Populate per-segment source path overrides for multi-recording / external media.
                 QHash<QString, QString> segScreenPaths, segCamPaths, segMicPaths;
                 for (const auto &seg : plan.timeline.segments()) {
@@ -424,7 +424,8 @@ void EditorMediaSession::updateCameraTiming(const EditorCameraTimingRequest &req
                                       inventories.source.audioTimeRange,
                                       inventories.camera.videoTimeRange,
                                       inventories.microphone.audioTimeRange,
-                                      ready.request.pointerEvents, sourceDurations);
+                                      ready.request.pointerEvents, sourceDurations,
+                                      inventories.cameraClockTransition);
         plan.pointer = ready.payload->plan.pointer;
         plan.primary = ready.payload->plan.primary;
         plan.systemAudio = ready.payload->plan.systemAudio;

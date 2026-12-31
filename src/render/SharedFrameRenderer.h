@@ -19,6 +19,11 @@ struct SharedFrameRenderResources {
     std::optional<GpuImage> preparedBackground;
     QHash<QString, GpuImage> videoOverlays; // keyed by VideoClip::id
     QVector<CameraBeautyFaceRegion> cameraFaceRegions;
+    // Optional letterbox crop applied directly in GPU UV space (avoids CPU QImage::copy).
+    std::optional<NormalizedCrop> cameraContentCrop;
+    // True for paused preview & export (synchronous exact HTML frames); false during live
+    // playback so WebView2 cache misses warm asynchronously instead of stalling the frame.
+    bool allowBlockingHtmlRender = true;
 };
 // The cursor layer as drawable parts plus its footprint, so a screen-attached
 // cursor can travel through the same homography as the screen.
@@ -113,12 +118,14 @@ class SharedFrameRenderer {
     void applyingSpotlights(GpuImage &result, const FrameScene &, const GpuImage &source);
     GpuImage renderCamera(const FrameCameraScene &, const GpuImage &source, QSize canvas,
                           double visibility,
-                          const QVector<CameraBeautyFaceRegion> &faceRegions);
+                          const QVector<CameraBeautyFaceRegion> &faceRegions,
+                          const std::optional<NormalizedCrop> &cameraContentCrop = std::nullopt);
     void renderSticker(GpuImage &target, const GpuImage &source, const FrameStickerScene &,
                        CompositionRect canvas, const FrameVideoOverlayScene *video = nullptr);
     void renderSubtitle(GpuImage &target, const FrameSubtitleScene &, CompositionRect canvas,
                         double stackOffsetY);
-    void renderAnimation(GpuImage &target, const FrameAnimationScene &, CompositionRect canvas);
+    void renderAnimation(GpuImage &target, const FrameAnimationScene &, CompositionRect canvas,
+                         bool allowBlockingHtmlRender = true);
     void renderKeyboardHint(GpuImage &target, const FrameKeyboardHintScene &,
                             CompositionRect canvas, bool hasBottomSubtitle);
 };

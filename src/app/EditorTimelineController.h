@@ -437,6 +437,9 @@ class EditorTimelineController : public QObject {
     Q_INVOKABLE QString addSourceAwareMarkerAtPlayhead(const QString &label = QString());
     Q_INVOKABLE QString addMarker(double start, double end, const QString &label);
     Q_INVOKABLE void renameMarker(const QString &id, const QString &name);
+    Q_INVOKABLE bool resizeMarker(const QString &id, double start, double end);
+    Q_INVOKABLE double snapMarkerEdge(const QString &id, double time, double tolerance) const;
+    Q_INVOKABLE void setMarkerKind(const QString &id, const QString &kind);
     Q_INVOKABLE void clearMarkers();
     Q_INVOKABLE void seekRecordingMarker(const QString &id);
     Q_INVOKABLE void removeRecordingMarker(const QString &id);

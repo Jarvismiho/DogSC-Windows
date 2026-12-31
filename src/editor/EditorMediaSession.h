@@ -51,6 +51,7 @@ struct EditorCameraTimingRequest {
 };
 struct EditorMediaInventories {
     MediaAssetInventory source, camera, microphone;
+    std::optional<double> cameraClockTransition;
 };
 struct EditorPreparedMediaPayload {
     ProjectTimelineMediaPlan plan;

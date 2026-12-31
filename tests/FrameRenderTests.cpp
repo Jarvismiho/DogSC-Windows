@@ -592,12 +592,38 @@ document.body.style.backgroundColor=t<1?'#ff0000':'#00ff00'}};
                 {"elementEdits", QJsonObject{{"#card", QJsonObject{{"fill", "var(--tone)"}}}}}};
             const auto configured = PortableMotion::applyFields(source, fields);
             QCOMPARE(PortableMotion::applyFields(source, {}), source);
+            QTemporaryDir htmlCache;
+            QVERIFY(htmlCache.isValid());
+            auto &web = WebView2HtmlRenderer::shared();
+            web.setDiskCache(htmlCache.path(), QString(24, 'a') + "-", 1024 * 1024);
             for (const auto t : {0.1, 1.3, 0.3}) {
                 const auto frame = WebView2HtmlRenderer::shared().render(configured, 320, 120, t, 1., 4.);
                 QVERIFY2(!frame.isNull(), qPrintable(WebView2HtmlRenderer::shared().lastError()));
                 QCOMPARE(frame.pixelColor(60,60).rgb(), qRgb(0,0,255));
                 QCOMPARE(frame.pixelColor(260,60).rgb(), t < 1 ? qRgb(255,0,0) : qRgb(0,255,0));
             }
+            QDir motion(htmlCache.filePath("motion"));
+            QCOMPARE(motion.entryList({"*.dframe"}, QDir::Files).size(), 3);
+            const auto next = web.frameKey(configured,320,120,.35,1.,4.);
+            QVERIFY(!web.recentPreview(next, .35).isNull());
+            QVERIFY(web.getCachedFrame(next).isNull());
+            QVERIFY(web.recentPreview(next, .6).isNull());
+            web.clearCache();
+            // Mark the disk copy so a re-render cannot pass the disk-hit check.
+            bool marked = false;
+            for (const auto &path : motion.entryList({"*.dframe"}, QDir::Files)) {
+                QImage saved(motion.filePath(path), "PNG");
+                if (saved.pixelColor(260,60).green() != 255)
+                    continue;
+                saved.setPixelColor(10,10, QColor(Qt::yellow));
+                QVERIFY(saved.save(motion.filePath(path), "PNG"));
+                marked = true;
+            }
+            QVERIFY(marked);
+            QImage restored = web.render(configured,320,120,1.3,1.,4.);
+            QCOMPARE(restored.pixelColor(10,10).rgb(), qRgb(255,255,0));
+            QCOMPARE(restored.pixelColor(260,60).rgb(), qRgb(0,255,0));
+            web.setDiskCache({}, {}, 0);
             qInfo("Mac seek and parameter frames verified in WebView2");
             const QImage direct =
                 WebView2HtmlRenderer::shared().render(htmlClip.htmlSource, 320, 120, 1.5, 1.0, 4.0);

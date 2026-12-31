@@ -1,5 +1,20 @@
 cmake_minimum_required(VERSION 3.25)
 project(DogSCWindows VERSION 0.4.3 LANGUAGES CXX)
+
+# Only stage non-musical interaction samples. Multi-config builds have separate runtime folders.
+file(GLOB_RECURSE DOGSC_FOLEY CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+     "resources/soundtrack/*.pcm")
+function(dogsc_stage_foley target)
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${target}>/resources/soundtrack/Interaction")
+    foreach(sample IN LISTS DOGSC_FOLEY)
+        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${sample}")
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/${sample}" "$<TARGET_FILE_DIR:${target}>/${sample}"
+            VERBATIM)
+    endforeach()
+endfunction()
 # cl.exe localizes its /showIncludes prefix (e.g. "注意: 包含文件:") and prints
 # it as UTF-8, while CMake's own detection decodes it with the console code
 # page. A mismatched prefix makes Ninja silently drop every header dependency,
@@ -70,7 +85,8 @@ target_sources(dogsc_core PRIVATE src/core/MediaAnalysis.h src/core/MediaAnalysi
     src/core/TitleArtworkRenderer.h src/core/TitleArtworkRenderer.cpp
     src/core/HtmlMotionEditing.h src/core/HtmlMotionEditing.cpp
     src/core/SpeechAnalysis.h src/core/SpeechAnalysis.cpp
-    src/core/SoundSynth.h src/core/SoundSynth.cpp)
+    src/core/SoundSynth.h src/core/SoundSynth.cpp
+    src/core/RecordingHandoff.h src/core/RecordingHandoff.cpp)
 target_compile_definitions(dogsc_core PRIVATE DOGSC_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(dogsc_core PUBLIC src)
 target_link_libraries(dogsc_core PUBLIC Qt6::Core Qt6::Gui)
@@ -233,7 +249,7 @@ if(WIN32)
         src/app/EditorCanvasInteractionController.h src/app/EditorCanvasInteractionController.cpp
         src/app/EditorClipClipboard.h src/app/EditorClipClipboard.cpp
         src/app/EditorLibraryController.h src/app/EditorLibraryController.cpp
-        src/app/WindowsSpeechTranscriber.h src/app/WindowsSpeechTranscriber.cpp
+        src/app/WindowsSpeechTranscriber.h src/app/WindowsSpeechTranscriber.cpp src/app/SenseVoice.cpp
         src/app/SpeechInput.h src/app/SpeechInput.cpp
         src/app/AgentMediaDownloader.h src/app/AgentMediaDownloader.cpp
         src/app/EditorAgentBridge.h src/app/EditorAgentBridge.cpp
@@ -247,6 +263,7 @@ if(WIN32)
     set(DOGSC_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/resources/dogsc.ico")
     configure_file(resources/dogsc.rc.in "${CMAKE_CURRENT_BINARY_DIR}/dogsc.rc" @ONLY)
     qt_add_executable(dogsc WIN32 src/app/main.cpp "${CMAKE_CURRENT_BINARY_DIR}/dogsc.rc")
+    dogsc_stage_foley(dogsc)
     target_link_libraries(dogsc PRIVATE Qt6::Multimedia dogsc_shell dogsc_editor_ui dogsc_app Qt6::Quick)
     add_custom_command(TARGET dogsc POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -300,6 +317,7 @@ if(BUILD_TESTING)
         -o ${CMAKE_CURRENT_BINARY_DIR}/playback-results.txt,txt
         -o ${CMAKE_CURRENT_BINARY_DIR}/playback-results.xml,junitxml)
     qt_add_executable(dogsc_audio_tests tests/AudioTests.cpp)
+    dogsc_stage_foley(dogsc_audio_tests)
     target_link_libraries(dogsc_audio_tests PRIVATE dogsc_editor Qt6::Test)
     add_test(NAME editor_audio_contracts COMMAND dogsc_audio_tests
         -o ${CMAKE_CURRENT_BINARY_DIR}/audio-results.txt,txt

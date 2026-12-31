@@ -43,6 +43,11 @@ class AppPreferences : public QObject {
     void setAiCustomCliCommand(const QString &);
     QString asrBackend() const; // auto | whisperApi | whisperCli
     void setAsrBackend(const QString &);
+    QString asrApiKey() const;
+    void setAsrApiKey(const QString &);
+    QString transcriptionKey() const;
+    QString localSpeechModel() const;
+    void setLocalSpeechModel(const QString &);
     QString asrApiUrl() const;
     void setAsrApiUrl(const QString &);
     QString asrModel() const;

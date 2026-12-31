@@ -4,6 +4,7 @@
 #include "EditorWindowController.h"
 #include "WindowsSpeechTranscriber.h"
 #include "SpeechInput.h"
+#include "ServiceEndpoint.h"
 #include <QtConcurrent>
 #include <QTemporaryDir>
 #include "core/SpeechAnalysis.h"
@@ -31,6 +32,26 @@
 
 namespace dogsc {
 namespace {
+
+// Windows npm installs a .cmd shim. Start its Node entry point directly so
+// arbitrary chat content never goes through command-line interpolation.
+QString codexProgram(QStringList *args = nullptr) {
+    const auto exe = QStandardPaths::findExecutable("codex.exe");
+    if (!exe.isEmpty())
+        return exe;
+    const auto shim = QStandardPaths::findExecutable("codex.cmd");
+    if (!shim.isEmpty()) {
+        const QDir npm = QFileInfo(shim).absoluteDir();
+        const auto script = npm.filePath("node_modules/@openai/codex/bin/codex.js");
+        const auto node = QStandardPaths::findExecutable("node.exe");
+        if (QFileInfo(script).isFile() && !node.isEmpty()) {
+            if (args)
+                *args << script;
+            return node;
+        }
+    }
+    return {};
+}
 
 QString extractJsonBlock(const QString &text) {
     static const QRegularExpression kFence(
@@ -228,7 +249,7 @@ bool EditorAiAssistantController::claudeAvailable() const {
 }
 
 bool EditorAiAssistantController::codexAvailable() const {
-    return !QStandardPaths::findExecutable(QStringLiteral("codex")).isEmpty();
+    return !codexProgram().isEmpty();
 }
 
 bool EditorAiAssistantController::antigravityAvailable() const {
@@ -511,11 +532,15 @@ void EditorAiAssistantController::setTurnStep(const QString &id, const QString &
 
 void EditorAiAssistantController::cancelRequest() {
     if (m_activeReply) {
-        m_activeReply->abort();
-        m_activeReply->deleteLater();
+        // abort() may emit finished synchronously. Detach before touching the reply.
+        auto *reply = m_activeReply.data();
         m_activeReply = nullptr;
+        reply->disconnect(this);
+        reply->abort();
+        reply->deleteLater();
     }
     if (m_cliProcess) {
+        m_cliProcess->disconnect(this);
         if (m_cliProcess->state() != QProcess::NotRunning) {
             m_cliProcess->kill();
             m_cliProcess->waitForFinished(1000);
@@ -662,6 +687,7 @@ void EditorAiAssistantController::sendCliPrompt(const QString &prompt) {
     QString program;
     QStringList args;
     const QString cliExe = cliPath();
+    const bool codex = prov == "codex";
     const QString bridgeHint =
         QStringLiteral("[DogSC Agent Bridge 已连接]\n"
                        "环境变量已注入 DOGSC_BRIDGE_URL=%1、DOGSC_BRIDGE_TOKEN、DOGSC_BRIDGE_FILE=%2%3\n"
@@ -684,14 +710,15 @@ void EditorAiAssistantController::sendCliPrompt(const QString &prompt) {
         }
         args << QStringLiteral("-p") << bridgeHint;
     } else if (prov == QLatin1String("codex")) {
-        program = QStandardPaths::findExecutable(QStringLiteral("codex"));
+        program = codexProgram(&args);
         if (program.isEmpty()) {
             appendMessage(QStringLiteral("assistant"),
                           QStringLiteral("未在本机 PATH 中找到 `codex` 命令。\n"
                                          "请先安装 Codex CLI，或点击上方切回「内置模型」模式。"));
             return;
         }
-        args << QStringLiteral("exec") << bridgeHint;
+        args << "exec" << "--skip-git-repo-check" << "--ephemeral" << "--sandbox"
+             << "read-only" << "--color" << "never" << "-";
     } else if (prov == QLatin1String("antigravity")) {
         program = QStandardPaths::findExecutable(QStringLiteral("antigravity"));
         if (program.isEmpty())
@@ -722,7 +749,32 @@ void EditorAiAssistantController::sendCliPrompt(const QString &prompt) {
 
     auto *proc = new QProcess(this);
     m_cliProcess = proc;
-    proc->setProcessChannelMode(QProcess::MergedChannels);
+    // Codex writes progress, diagnostics and the prompt to stderr. Only the
+    // final answer on stdout belongs in the saved conversation.
+    proc->setProcessChannelMode(codex ? QProcess::SeparateChannels : QProcess::MergedChannels);
+    if (codex) {
+        QString input = tr("你是 DogSC 剪辑助手。聊天时直接回答，无需调用工具或读取文件。");
+        if (m_bridge && m_bridge->isRunning())
+            input += tr("仅当用户明确要求操作工程时，使用环境变量 DOGSC_CLI_PATH 指定的程序访问工程，"
+                        "先读取 timeline 和 revision，再按用户要求修改，保留手动字幕。不要输出密钥。");
+        input += "\n" + prompt;
+        QString history;
+        for (int i = std::max(0, int(m_messages.size()) - 8); i < m_messages.size() - 2; ++i) {
+            const auto msg = m_messages.at(i).toMap();
+            const auto role = msg.value("role").toString();
+            if (role == "user" || role == "assistant")
+                history += role + ": " + msg.value("text").toString().left(2000) + "\n";
+        }
+        if (!history.isEmpty())
+            input = tr("同一工程的最近对话，仅供理解上下文：\n") + history + tr("当前请求：\n") + input;
+        connect(proc, &QProcess::started, proc, [proc, input]() {
+            proc->write(input.toUtf8());
+            proc->closeWriteChannel();
+        });
+        connect(proc, &QProcess::readyReadStandardError, proc, [proc]() {
+            proc->readAllStandardError();
+        });
+    }
     if (!m_packagePath.isEmpty())
         proc->setWorkingDirectory(m_packagePath);
 
@@ -738,7 +790,9 @@ void EditorAiAssistantController::sendCliPrompt(const QString &prompt) {
 
     const auto undoBefore = m_store ? m_store->undoActionName() : QString{};
     const quint64 revBefore = m_store ? m_store->revision() : 0;
-    connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc] {
+    connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc, codex] {
+        if (codex || m_cliProcess != proc)
+            return;
         const QString chunk = QString::fromUtf8(proc->readAllStandardOutput());
         if (chunk.isEmpty())
             return;
@@ -758,7 +812,9 @@ void EditorAiAssistantController::sendCliPrompt(const QString &prompt) {
         emit stateChanged();
     });
     connect(proc, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-            [this, proc, undoBefore, revBefore](int exitCode, QProcess::ExitStatus) {
+            [this, proc, undoBefore, revBefore, codex](int exitCode, QProcess::ExitStatus) {
+                if (m_cliProcess != proc)
+                    return;
                 const QString tail = QString::fromUtf8(proc->readAllStandardOutput());
                 if (!tail.isEmpty())
                     m_streamingContent += tail;
@@ -768,7 +824,9 @@ void EditorAiAssistantController::sendCliPrompt(const QString &prompt) {
                     m_cliProcess = nullptr;
                 proc->deleteLater();
 
-                const QString finalText = m_streamingContent.trimmed().isEmpty()
+                const QString finalText = codex && (exitCode != 0 || m_streamingContent.trimmed().isEmpty())
+                                              ? tr("Codex 未能返回答复（退出码 %1）。请检查登录、额度和网络。").arg(exitCode)
+                                              : m_streamingContent.trimmed().isEmpty()
                                               ? QStringLiteral("CLI 执行结束（退出码 %1）。").arg(exitCode)
                                               : m_streamingContent.trimmed();
                 const bool editedByBridge =
@@ -795,10 +853,14 @@ void EditorAiAssistantController::sendRemoteCompletion(const QString &prompt, in
     }
 
     QString baseUrl = m_preferences ? m_preferences->aiApiBaseUrl() : QStringLiteral("https://api.openai.com/v1");
-    while (baseUrl.endsWith(QLatin1Char('/')))
-        baseUrl.chop(1);
-    const QUrl endpoint(baseUrl + QStringLiteral("/chat/completions"));
+    const auto endpoint = serviceEndpoint(baseUrl, "/chat/completions");
+    if (endpoint.isEmpty()) {
+        appendMessage("assistant", tr("请使用 HTTPS 接口或本机服务地址。"));
+        return;
+    }
     QNetworkRequest req(endpoint);
+    req.setTransferTimeout(90000);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     req.setRawHeader("Accept", "text/event-stream, application/json");
     const QString apiKey = m_preferences ? m_preferences->aiApiKey() : QString{};
@@ -857,20 +919,16 @@ void EditorAiAssistantController::sendRemoteCompletion(const QString &prompt, in
     const QJsonObject payload{
         {QStringLiteral("model"), m_preferences ? m_preferences->aiModel() : QStringLiteral("gpt-4o-mini")},
         {QStringLiteral("messages"), msgs},
-        {QStringLiteral("temperature"), 0.3},
         {QStringLiteral("stream"), true},
     };
     m_activeReply = m_nam.post(req, QJsonDocument(payload).toJson(QJsonDocument::Compact));
     emit stateChanged();
 
-    connect(m_activeReply, &QNetworkReply::readyRead, this, [this]() {
-        if (!m_activeReply)
-            return;
-        const QByteArray chunk = m_activeReply->readAll();
-        if (chunk.isEmpty())
-            return;
+    const auto consume = [this](const QByteArray &chunk, bool final) {
         m_rawResponse.append(chunk);
         m_sseBuffer.append(chunk);
+        if (final)
+            m_sseBuffer.append('\n');
         bool updated = false;
         while (true) {
             const qsizetype nl = m_sseBuffer.indexOf('\n');
@@ -896,9 +954,13 @@ void EditorAiAssistantController::sendRemoteCompletion(const QString &prompt, in
         }
         if (updated)
             updateStreamingMessage(m_streamingMessageIndex, m_streamingContent);
+    };
+    connect(m_activeReply, &QNetworkReply::readyRead, this, [this, consume]() {
+        if (m_activeReply)
+            consume(m_activeReply->readAll(), false);
     });
 
-    connect(m_activeReply, &QNetworkReply::finished, this, [this]() {
+    connect(m_activeReply, &QNetworkReply::finished, this, [this, consume]() {
         QPointer<QNetworkReply> reply = m_activeReply;
         m_activeReply = nullptr;
         const int msgIdx = m_streamingMessageIndex;
@@ -908,8 +970,7 @@ void EditorAiAssistantController::sendRemoteCompletion(const QString &prompt, in
             return;
         const auto err = reply->error();
         const QByteArray tail = reply->readAll();
-        if (!tail.isEmpty())
-            m_rawResponse.append(tail);
+        consume(tail, true);
         const QString errStr = reply->errorString();
         reply->deleteLater();
         if (err == QNetworkReply::OperationCanceledError) {
@@ -1287,14 +1348,21 @@ void EditorAiAssistantController::transcribeProjectSpeech(const QString &optiona
         applyTranscript({}, tr("请等待音频准备完成。"));
         return;
     }
+    if (asr.effectiveBackend == "senseVoice" && m_timeline &&
+        (m_timeline->duration() < 1.0 || m_timeline->duration() > 30.0)) {
+        applyTranscript({}, tr("SenseVoice 公开服务仅支持 1 至 30 秒，请使用本地 Whisper 或其他语音服务。"));
+        return;
+    }
     const auto &prepared = *media->prepared();
     const auto &project = m_store->project();
     const auto base = m_preferences->asrApiUrl().isEmpty()
                           ? m_preferences->aiApiBaseUrl() : m_preferences->asrApiUrl();
-    const auto model = m_preferences->asrModel();
+    const auto model = asr.effectiveBackend == "whisperCli" ? m_preferences->localSpeechModel()
+                                                             : m_preferences->asrModel();
+    const auto terms = m_preferences->value("ai.asr.terms").toString();
     const auto audio = SpeechInput::identity(project, prepared.generation);
     const auto key = audio + QJsonDocument(QJsonArray{
-        asr.effectiveBackend, asr.whisperCliPath, base, model}).toJson(QJsonDocument::Compact);
+        asr.effectiveBackend, asr.whisperCliPath, base, model, terms}).toJson(QJsonDocument::Compact);
     if (key == m_transcriptKey && !m_transcriptCues.isEmpty()) {
         applyTranscript(SpeechAnalysis::alignSubtitlesPreservingEdits(
                             project.timeline.subtitleCues, m_transcriptCues), {});
@@ -1311,13 +1379,15 @@ void EditorAiAssistantController::transcribeProjectSpeech(const QString &optiona
             folder->filePath("speech.m4a"), ExportOutputKind::audio);
         request.packagePath = m_packagePath;
         SpeechInput::Recognizer recognize;
-        if (asr.effectiveBackend == "whisperApi") {
-            recognize = [base, model, token = m_preferences->aiApiKey()](const QString &path, QString *err) {
+        if (asr.effectiveBackend == "senseVoice") {
+            recognize = WindowsSpeechTranscriber::transcribeSenseVoice;
+        } else if (asr.effectiveBackend == "whisperApi") {
+            recognize = [base, model, token = m_preferences->transcriptionKey()](const QString &path, QString *err) {
                 return WindowsSpeechTranscriber::transcribeWithWhisperApi(path, base, token, model, {}, err);
             };
         } else {
-            recognize = [cli = asr.whisperCliPath](const QString &path, QString *err) {
-                return WindowsSpeechTranscriber::transcribeWithWhisperCli(path, cli, {}, {}, err);
+            recognize = [cli = asr.whisperCliPath, model, terms](const QString &path, QString *err) {
+                return WindowsSpeechTranscriber::transcribeWithWhisperCli(path, cli, model, {}, err, 600000, terms);
             };
         }
         auto token = m_transcription = std::make_shared<std::atomic_bool>(false);

@@ -1,4 +1,5 @@
 #include "WindowsSpeechTranscriber.h"
+#include "ServiceEndpoint.h"
 #include "core/SpeechAnalysis.h"
 #include "core/SubtitleSrt.h"
 #include "editor/AppPreferences.h"
@@ -15,6 +16,11 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QCoreApplication>
+#include <QSettings>
+#include <QProcessEnvironment>
 
 namespace dogsc {
 
@@ -61,7 +67,7 @@ AsrAvailability WindowsSpeechTranscriber::probeAvailability(const AppPreferences
     avail.whisperCliPath = detectWhisperCli(configuredCli);
     avail.whisperCliDetected = !avail.whisperCliPath.isEmpty();
 
-    const QString apiKey = preferences ? preferences->aiApiKey() : QString{};
+    const QString apiKey = preferences ? preferences->transcriptionKey() : QString{};
     const QString apiUrl =
         preferences && !preferences->asrApiUrl().isEmpty()
             ? preferences->asrApiUrl()
@@ -69,21 +75,19 @@ AsrAvailability WindowsSpeechTranscriber::probeAvailability(const AppPreferences
     avail.whisperApiConfigured = !apiKey.isEmpty() && !apiUrl.isEmpty();
 
     const QString prefBackend = preferences ? preferences->asrBackend() : QStringLiteral("auto");
-    if (prefBackend == QLatin1String("whisperCli") && avail.whisperCliDetected) {
-        avail.effectiveBackend = QStringLiteral("whisperCli");
-        avail.badgeLabel = QStringLiteral("Whisper CLI");
-    } else if (prefBackend == QLatin1String("whisperApi") && avail.whisperApiConfigured) {
-        avail.effectiveBackend = QStringLiteral("whisperApi");
-        avail.badgeLabel = QStringLiteral("Whisper API");
-    } else if (avail.whisperCliDetected) {
-        avail.effectiveBackend = QStringLiteral("whisperCli");
-        avail.badgeLabel = QStringLiteral("Whisper CLI");
-    } else if (avail.whisperApiConfigured) {
-        avail.effectiveBackend = QStringLiteral("whisperApi");
-        avail.badgeLabel = QStringLiteral("Whisper API");
-    } else {
-        avail.effectiveBackend = QStringLiteral("acousticOnly");
-        avail.badgeLabel = QStringLiteral("纯本地声学");
+    // An explicit local selection must never silently upload the recording.
+    if (prefBackend == "senseVoice") {
+        avail.effectiveBackend = "senseVoice";
+        avail.badgeLabel = "SenseVoice";
+    } else if (prefBackend != "whisperApi" && avail.whisperCliDetected) {
+        avail.effectiveBackend = "whisperCli";
+        avail.badgeLabel = "Whisper CLI";
+    } else if (prefBackend != "whisperCli" && avail.whisperApiConfigured) {
+        avail.effectiveBackend = "whisperApi";
+        avail.badgeLabel = "Whisper API";
+    } else if (prefBackend != "auto") {
+        avail.badgeLabel = prefBackend == "whisperApi" ? QStringLiteral("语音服务未配置")
+                                                        : QStringLiteral("未找到离线识别程序");
     }
     return avail;
 }
@@ -106,7 +110,7 @@ QVector<SubtitleCue> WindowsSpeechTranscriber::importSrtFile(
 
 QVector<SubtitleCue> WindowsSpeechTranscriber::transcribeWithWhisperCli(
     const QString &audioPath, const QString &cliPath, const QString &modelPath,
-    const QString &language, QString *errorOut, int timeoutMs) {
+    const QString &language, QString *errorOut, int timeoutMs, const QString &terms) {
     const QString resolvedCli = detectWhisperCli(cliPath);
     if (resolvedCli.isEmpty()) {
         if (errorOut) *errorOut = QStringLiteral("未检测到本机 whisper-cli / faster-whisper");
@@ -135,6 +139,19 @@ QVector<SubtitleCue> WindowsSpeechTranscriber::transcribeWithWhisperCli(
         args << QStringLiteral("-f") << audioPath << QStringLiteral("-osrt")
              << QStringLiteral("-of") << outBase;
     } else {
+        QString model = modelPath.trimmed();
+        if (lowerCli == "whisper.exe" || lowerCli == "whisper") {
+            if (model.isEmpty()) {
+                const auto cached = QDir::home().filePath(".cache/whisper/base.pt");
+                if (QFileInfo(cached).isFile())
+                    model = cached;
+            }
+            args << "--verbose" << "False";
+            if (!terms.trimmed().isEmpty())
+                args << "--initial_prompt" << terms.trimmed().left(600);
+        }
+        if (!model.isEmpty())
+            args << "--model" << model;
         args << audioPath << QStringLiteral("--output_format") << QStringLiteral("srt")
              << QStringLiteral("--output_dir") << tempDir.path();
         if (!language.trimmed().isEmpty())
@@ -144,6 +161,14 @@ QVector<SubtitleCue> WindowsSpeechTranscriber::transcribeWithWhisperCli(
     }
 
     QProcess proc;
+    const auto app = QCoreApplication::applicationDirPath();
+    const QSettings local(app + "/dogsc-local.ini", QSettings::IniFormat);
+    const QString ffDir = local.value("tools/ffmpegDirectory", app + "/tools").toString();
+    auto env = QProcessEnvironment::systemEnvironment();
+    if (QFileInfo(QDir(ffDir).filePath("ffmpeg.exe")).isFile())
+        env.insert("PATH", QDir::toNativeSeparators(ffDir) + QDir::listSeparator() + env.value("PATH"));
+    env.insert("PYTHONUTF8", "1");
+    proc.setProcessEnvironment(env);
     proc.setProcessChannelMode(QProcess::MergedChannels);
     proc.start(resolvedCli, args);
     if (!proc.waitForStarted(5000)) {
@@ -169,7 +194,10 @@ QVector<SubtitleCue> WindowsSpeechTranscriber::transcribeWithWhisperCli(
         if (errorOut) *errorOut = QStringLiteral("未生成预期 SRT 文件");
         return {};
     }
-    return SubtitleSrt::parse(QString::fromUtf8(srtFile.readAll()));
+    const auto cues = SubtitleSrt::parse(QString::fromUtf8(srtFile.readAll()));
+    if (cues.isEmpty() && errorOut)
+        *errorOut = QStringLiteral("本地识别未得到有效字幕，请检查语音轨道和模型。");
+    return cues;
 }
 
 QVector<SubtitleCue> WindowsSpeechTranscriber::transcribeWithWhisperApi(
@@ -186,11 +214,12 @@ QVector<SubtitleCue> WindowsSpeechTranscriber::transcribeWithWhisperApi(
         return {};
     }
 
-    QString endpoint = baseUrl.trimmed();
-    while (endpoint.endsWith(QLatin1Char('/')))
-        endpoint.chop(1);
-    if (!endpoint.endsWith(QLatin1String("/audio/transcriptions")))
-        endpoint += QStringLiteral("/audio/transcriptions");
+    const auto endpoint = serviceEndpoint(baseUrl, "/audio/transcriptions");
+    if (endpoint.isEmpty()) {
+        delete audioFile;
+        if (errorOut) *errorOut = QStringLiteral("语音服务请使用 HTTPS 地址或本机服务地址。");
+        return {};
+    }
 
     auto *multiPart = new QHttpMultiPart(QHttpMultiPart::FormDataType);
     audioFile->setParent(multiPart);
@@ -225,7 +254,8 @@ QVector<SubtitleCue> WindowsSpeechTranscriber::transcribeWithWhisperApi(
     }
 
     QNetworkAccessManager nam;
-    QNetworkRequest req{QUrl(endpoint)};
+    QNetworkRequest req(endpoint);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
     req.setRawHeader("Authorization", QByteArray("Bearer ") + apiKey.trimmed().toUtf8());
 
     QNetworkReply *reply = nam.post(req, multiPart);
@@ -258,7 +288,27 @@ QVector<SubtitleCue> WindowsSpeechTranscriber::transcribeWithWhisperApi(
         if (errorOut) *errorOut = QStringLiteral("Whisper API 请求失败：%1").arg(errStr);
         return {};
     }
-    return SubtitleSrt::parse(QString::fromUtf8(payload));
+    const auto doc = QJsonDocument::fromJson(payload);
+    QVector<SubtitleCue> cues;
+    if (doc.isObject()) {
+        for (const auto &item : doc.object().value("segments").toArray()) {
+            const auto part = item.toObject();
+            const double start = part.value("start").toDouble(-1);
+            const double end = part.value("end").toDouble(-1);
+            const QString text = part.value("text").toString().trimmed();
+            if (start < 0 || end <= start || text.isEmpty())
+                continue;
+            SubtitleCue cue;
+            cue.timing = OverlayTiming{start, end - start};
+            cue.text = text;
+            cues.push_back(std::move(cue));
+        }
+    } else {
+        cues = SubtitleSrt::parse(QString::fromUtf8(payload));
+    }
+    if (cues.isEmpty() && errorOut)
+        *errorOut = QStringLiteral("服务未返回有效时间轴，请选用支持 SRT 或带时间戳 segments 的转写模型。");
+    return cues;
 }
 
 } // namespace dogsc

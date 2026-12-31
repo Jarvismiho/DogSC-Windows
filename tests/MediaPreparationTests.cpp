@@ -70,6 +70,42 @@ class MediaPreparationTests : public QObject {
             ffmpeg({"-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=2",
                     path("microphone.wav")});
     }
+    void cameraClockRequiresMeasuredTransitionAndRespectsManualSync() {
+        QVERIFY(m_fixtures);
+        // A camera running at 29.97 fps starts stamping at exactly 30 fps at 100.1 s.
+        QVERIFY(ffmpeg({"-f","lavfi","-i","color=s=96x54:r=30:d=320","-vf",
+            "settb=1/90000,setpts=if(lt(N\\,3000)\\,N*3003\\,9009000+(N-3000)*3000)",
+            "-vsync","0","-enc_time_base","1/90000","-c:v","libx264",
+            "-threads","2","-bf","0","-video_track_timescale","90000",path("drift.mp4")}));
+        QVERIFY(ffmpeg({"-f","lavfi","-i","color=s=96x54:r=1:d=321","-c:v","libx264",
+                        "-threads","2",path("long.mp4")}));
+        auto r = request(true, false);
+        r.source = EditorMediaInput::fromPath(path("long.mp4"));
+        r.camera = EditorMediaInput::fromPath(path("drift.mp4"));
+        auto &cam = *r.mediaManifest->camera;
+        cam.sourceEndTime = 320.32;
+        auto load = [&] { return prepareTimelinePreviewMedia(r, [] { return false; }); };
+        const auto corrected = load();
+        QVERIFY(corrected.inventories.cameraClockTransition.has_value());
+        QVERIFY(std::abs(*corrected.inventories.cameraClockTransition - 100.1) < .01);
+        const auto nearStop = corrected.plan.camera->sourceTime(320.30);
+        const auto &inv = corrected.inventories;
+        qInfo() << "Transition, screen end, camera end, mapped near stop"
+                << *inv.cameraClockTransition << inv.source.videoTimeRange->end()
+                << inv.camera.videoTimeRange->end() << nearStop.value_or(-1.);
+        // MP4 muxers differ on the last packet duration. Interpolate to the
+        // measured track end, with a 1 ms tolerance, not a nominal frame count.
+        const auto cameraEnd = inv.camera.videoTimeRange->end();
+        const double expected = 100.1 + (320.30 - 100.1) * (cameraEnd - 100.1) / (320.32 - 100.1);
+        QVERIFY(nearStop && std::abs(*nearStop - expected) < .001 && *nearStop < cameraEnd);
+        QCOMPARE(corrected.plan.camera->sourceTime(85.).value_or(-1.), 85.);
+        QVERIFY(cam.syncAnchors.isEmpty());
+        cam.sourceEndTime = corrected.inventories.camera.videoTimeRange->end() + .28; // preceding rate disagrees
+        QVERIFY(!load().inventories.cameraClockTransition);
+        cam.sourceEndTime = 320.32;
+        cam.syncAnchors = {{10.,0.}, {20.,0.}};
+        QVERIFY(!load().inventories.cameraClockTransition);
+    }
     void errorsFollowTheOriginalOrderAndMessages() {
         if (!m_fixtures)
             QSKIP("ffmpeg is required to author media fixtures");
@@ -263,6 +299,8 @@ class MediaPreparationTests : public QObject {
         controller.seek(1.5);
         QTRY_COMPARE_WITH_TIMEOUT(screen->frame(1.5)->outputTime, 1.5, 5000);
         QTRY_VERIFY_WITH_TIMEOUT(controller.pausedScreenImage().has_value(), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.pausedScreenImage()->size(), QSize(320,180), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.pausedCameraImage() && !controller.pausedCameraImage()->isNull(), 5000);
         // Reaching the end rewinds to the start.
         const double end = controller.duration();
         controller.seek(end - .2);

@@ -319,12 +319,21 @@ EditorPreparedMediaPayload prepareTimelinePreviewMedia(const EditorMediaRequest 
             extraDurations.insert(s.id, dur);
         sourceMap.insert(s.id, &s);
     }
+    std::optional<double> clockTransition;
+    if (camera && cameraPath && manifest && manifest->camera &&
+        QFileInfo(*cameraPath) != QFileInfo(request.source->path)) {
+        const auto &ref = *manifest->camera;
+        if (ref.sourceEndTime && !ref.sourceTimeScale && ref.syncAnchors.isEmpty())
+            clockTransition = MediaAnalyzer::cameraClockTransition(
+                *cameraPath, camera->timeRange, *ref.sourceEndTime, cancelled);
+        checkCancellation(cancelled);
+    }
     ProjectTimelineMediaPlan plan(
         request.sourceSequence.segments, manifest, source.timeRange,
         sourceAudio ? std::optional(sourceAudio->timeRange) : std::nullopt,
         camera ? std::optional(camera->timeRange) : std::nullopt,
         microphone ? std::optional(microphone->timeRange) : std::nullopt, request.pointerEvents,
-        extraDurations);
+        extraDurations, clockTransition);
     QHash<QString, QString> segScreenPaths, segCamPaths, segMicPaths;
     for (const auto &seg : plan.timeline.segments()) {
         if (seg.isExternalMedia()) {
@@ -437,7 +446,7 @@ EditorPreparedMediaPayload prepareTimelinePreviewMedia(const EditorMediaRequest 
     EditorMediaInventories inventories{
         inventory(sourceProbe.assetDuration, source, sourceAudio),
         inventory(cameraProbe ? cameraProbe->assetDuration : 0, camera, std::nullopt),
-        inventory(microphoneProbe ? microphoneProbe->assetDuration : 0, std::nullopt, microphone)};
+        inventory(microphoneProbe ? microphoneProbe->assetDuration : 0, std::nullopt, microphone), clockTransition};
     return {std::move(plan), inventories, source.displaySize.value_or(QSizeF(1920, 1080)),
             CameraLetterboxAnalysis::croppedDisplaySize(camera ? camera->displaySize : std::nullopt,
                                                         cameraContentCrop),

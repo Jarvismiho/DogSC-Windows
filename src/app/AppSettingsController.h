@@ -32,6 +32,9 @@ class AppSettingsController : public QObject {
     Q_PROPERTY(QString aiProvider READ aiProvider WRITE setAiProvider NOTIFY changed)
     Q_PROPERTY(QString aiCustomCliCommand READ aiCustomCliCommand WRITE setAiCustomCliCommand NOTIFY changed)
     Q_PROPERTY(QString asrBackend READ asrBackend WRITE setAsrBackend NOTIFY changed)
+    Q_PROPERTY(QString asrApiKey READ asrApiKey WRITE setAsrApiKey NOTIFY changed)
+    Q_PROPERTY(QString speechTerms READ speechTerms WRITE setSpeechTerms NOTIFY changed)
+    Q_PROPERTY(QString localSpeechModel READ localSpeechModel WRITE setLocalSpeechModel NOTIFY changed)
     Q_PROPERTY(QString asrApiUrl READ asrApiUrl WRITE setAsrApiUrl NOTIFY changed)
     Q_PROPERTY(QString asrModel READ asrModel WRITE setAsrModel NOTIFY changed)
     Q_PROPERTY(QString whisperCliPath READ whisperCliPath WRITE setWhisperCliPath NOTIFY changed)
@@ -140,6 +143,12 @@ class AppSettingsController : public QObject {
         return m_preferences->asrBackend();
     }
     void setAsrBackend(const QString &);
+    QString asrApiKey() const { return m_preferences->asrApiKey(); }
+    void setAsrApiKey(const QString &);
+    QString speechTerms() const { return m_preferences->value("ai.asr.terms").toString(); }
+    void setSpeechTerms(const QString &terms) { m_preferences->setValue("ai.asr.terms", terms); }
+    QString localSpeechModel() const { return m_preferences->localSpeechModel(); }
+    void setLocalSpeechModel(const QString &);
     QString asrApiUrl() const {
         return m_preferences->asrApiUrl();
     }

@@ -11,6 +11,17 @@ Rectangle {
     property string activeTab: "chat"
     color: theme.base
 
+    MessageDialog {
+        id: publicSpeechConsent
+        title: qsTr("使用公开在线转写？")
+        text: qsTr("将把剪辑后的混合音频发送至 Hugging Face 上的 FunAudioLLM / SenseVoice 公开服务。仅限 1 至 30 秒。服务方可能保存音频，请勿使用私人素材。")
+        buttons: MessageDialog.Yes | MessageDialog.No
+        onButtonClicked: function(button, role) {
+            if (button === MessageDialog.Yes && ai.asrAvailabilityBadge === "SenseVoice")
+                ai.transcribeProjectSpeech()
+        }
+    }
+
     FileDialog {
         id: srtFileDialog
         title: qsTr("选择 SRT 字幕文件")
@@ -508,11 +519,11 @@ Rectangle {
                                         }
                                     }
                                 }
-                                Menu {
+                                EditorContextMenu {
                                     id: fileActions
                                     property string href: ""
-                                    MenuItem { text: qsTr("在资源管理器中显示"); onTriggered: root.ai.fileLinkAction(fileActions.href, "reveal") }
-                                    MenuItem { text: qsTr("复制文件路径"); onTriggered: root.ai.fileLinkAction(fileActions.href, "copy") }
+                                    EditorContextAction { text: qsTr("在资源管理器中显示"); onTriggered: root.ai.fileLinkAction(fileActions.href, "reveal") }
+                                    EditorContextAction { text: qsTr("复制文件路径"); onTriggered: root.ai.fileLinkAction(fileActions.href, "copy") }
                                 }
                                 font.family: theme.fontFamily
                                 font.pointSize: 8.75
@@ -735,7 +746,12 @@ Rectangle {
                                     anchors.fill: parent
                                     enabled: !ai.transcribingSpeech
                                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                    onClicked: ai.transcribeProjectSpeech()
+                                    onClicked: {
+                                        if (ai.asrAvailabilityBadge === "SenseVoice")
+                                            publicSpeechConsent.open()
+                                        else
+                                            ai.transcribeProjectSpeech()
+                                    }
                                 }
                             }
                             Rectangle {

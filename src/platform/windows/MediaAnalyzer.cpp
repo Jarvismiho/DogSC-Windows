@@ -2,6 +2,7 @@
 #include "core/IsoMediaTracks.h"
 #include <QFileInfo>
 #include <cmath>
+#include <algorithm>
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
@@ -157,6 +158,73 @@ MediaAssetInventory MediaAnalyzer::inspect(const QString &path) {
             inventory.duration = std::max(inventory.duration, std::max(range->end(), 0.0));
     return inventory;
 }
+// Adapted from CameraClockAnalysis.swift. A short file can also mean the
+// camera stopped early. Confirm the old clock independently before stretching.
+std::optional<double> MediaAnalyzer::cameraClockTransition(
+    const QString &path, MediaTimeRange range, double stop,
+    const std::function<bool()> &cancelled) {
+    const double deficit = stop - range.end();
+    if (!std::isfinite(deficit) || deficit < .20 || deficit > std::min(10., range.duration * .0013))
+        return std::nullopt;
+    Runtime runtime;
+    if (!runtime.started)
+        return std::nullopt;
+    const auto reader = openReader(path);
+    if (!reader || FAILED(reader->SetStreamSelection(allStreams, FALSE)) ||
+        FAILED(reader->SetStreamSelection(firstVideo, TRUE)))
+        return std::nullopt;
+    // Read compressed samples in their native format. No video frame decoding.
+    QVector<double> times;
+    while (true) {
+        if (cancelled() || times.size() >= 2000000)
+            return std::nullopt;
+        DWORD flags = 0;
+        LONGLONG stamp = 0;
+        com_ptr<IMFSample> sample;
+        if (FAILED(reader->ReadSample(firstVideo, 0, nullptr, &flags, &stamp, sample.put())) ||
+            (flags & MF_SOURCE_READERF_ERROR))
+            return std::nullopt;
+        if (sample)
+            times.push_back(double(stamp) / 10000000.);
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM)
+            break;
+    }
+    if (times.isEmpty())
+        return std::nullopt;
+    std::sort(times.begin(), times.end()); // B frames may arrive in decode order.
+    if (range.end() <= times.last() || range.end() - times.last() >= .1)
+        return std::nullopt;
+    qsizetype i = times.size() - 1;
+    for (; i > 0; --i) {
+        const double delta = times[i] - times[i - 1];
+        if (delta <= 0 || delta >= .08)
+            return std::nullopt;
+        const double frames = std::round(delta * 30);
+        if (frames < 1 || frames > 2 || std::abs(delta - frames / 30) > 2. / 90000)
+            break;
+    }
+    const double boundary = times[i];
+    const double tail = range.end() - boundary;
+    if (tail < 150 || i < 1801)
+        return std::nullopt;
+    const double drift = deficit / tail;
+    if (drift < .0008 || drift > .0013)
+        return std::nullopt;
+    QVector<double> rates;
+    for (--i; i >= 300 && rates.size() < 12; i -= 300)
+        rates.append((times[i] - times[i - 300]) / 10 - 1);
+    const auto agreeing = std::count_if(rates.cbegin(), rates.cend(), [drift](double rate) {
+        return std::abs(rate - drift) <= .00025;
+    });
+    if (rates.size() < 6 || agreeing * 4 < rates.size() * 3)
+        return std::nullopt;
+    std::sort(rates.begin(), rates.end());
+    const double median = (rates[(rates.size() - 1) / 2] + rates[rates.size() / 2]) / 2;
+    if (std::abs(median - drift) * tail >= .10)
+        return std::nullopt;
+    return boundary;
+}
+
 QVector<double> MediaAnalyzer::waveform(const QString &path, qsizetype sampleCount,
                                         const std::function<bool()> &cancelled) {
     const qsizetype count = std::max(sampleCount, qsizetype(1));

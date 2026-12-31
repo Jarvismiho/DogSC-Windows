@@ -315,6 +315,11 @@ QVector<QString> PreparedVideoCache::allCacheFilePaths() const {
              root.entryInfoList(QStringList{QStringLiteral("*.mp4")}, QDir::Files))
             out.push_back(fi.absoluteFilePath());
     }
+    const QDir motion(root.filePath("motion"));
+    if (motion.exists() && !QFileInfo(motion.absolutePath()).isSymLink()) {
+        for (const auto &fi : motion.entryInfoList({"*.dframe"}, QDir::Files | QDir::NoSymLinks))
+            out.push_back(fi.absoluteFilePath());
+    }
     const QDir spans(spansDirectory());
     if (spans.exists()) {
         for (const QFileInfo &fi :
@@ -376,7 +381,7 @@ QString PreparedVideoCache::projectPrefix(const QString &packagePath) {
 
 bool PreparedVideoCache::belongsToOtherProject(const QString &name, const QString &keepPrefix) {
     static const QRegularExpression tagged(
-        QStringLiteral(R"(^(?:preview-([0-9a-f]{24}-)[0-9a-f-]{36}\.mp4|([0-9a-f]{24}-)[0-9a-f]{64}\.(?:mp4|dspan))$)"));
+        QStringLiteral(R"(^(?:preview-([0-9a-f]{24}-)[0-9a-f-]{36}\.mp4|([0-9a-f]{24}-)[0-9a-f]{64}\.(?:mp4|dspan|dframe))$)"));
     const auto match = tagged.match(name);
     return keepPrefix.size() == 25 && match.hasMatch() &&
            match.captured(1) != keepPrefix && match.captured(2) != keepPrefix;

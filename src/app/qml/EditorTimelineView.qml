@@ -969,8 +969,9 @@ Item {
                                     y: 0
                                     width: Math.max(3, root.docXForTime(modelData.endTime) - x)
                                     height: parent.height
-                                    color: "#40e0ad4a"
-                                    border.color: "#c89e46"
+                                    color: Qt.alpha(border.color, 0.24)
+                                    border.color: modelData.kind === "done" ? "#34b87e" :
+                                                  modelData.kind === "note" ? "#6092e9" : "#c89e46"
                                     clip: true
                                     Text {
                                         anchors.centerIn: parent
@@ -999,9 +1000,23 @@ Item {
                                 property real origin: 0
                                 property string mode: ""
                                 property var targetMarker: null
+                                property real edgeTime: 0
+                                function edgeAt(m, px) {
+                                    if (!m || m.endTime <= m.outputTime) return ""
+                                    const a = Math.abs(root.docXForTime(m.outputTime) - px)
+                                    const b = Math.abs(root.docXForTime(m.endTime) - px)
+                                    return Math.min(a, b) > 5 ? "" : a <= b ? "start" : "end"
+                                }
+                                Rectangle {
+                                    height: parent.height
+                                    visible: rulerMouse.mode === "start" || rulerMouse.mode === "end"
+                                    x: root.docXForTime(rulerMouse.edgeTime)
+                                    width: 2
+                                    color: theme.platinumAccent
+                                }
                                 function markerAt(xPos) {
                                     for (let m of tl.recordingMarkers)
-                                        if (Math.abs(root.docXForTime(m.outputTime) - xPos) <= 5) return m
+                                        if (Math.abs(root.docXForTime(m.outputTime) - xPos) <= 5 || edgeAt(m, xPos)) return m
                                     const t = root.timeForDocX(xPos)
                                     return tl.recordingMarkers.find(m => m.outputTime <= t && m.endTime >= t) || null
                                 }
@@ -1016,6 +1031,17 @@ Item {
                                     mode = mouse.modifiers & Qt.AltModifier ? "range" : "pending"
                                 }
                                 onPositionChanged: mouse => {
+                                    const edge = edgeAt(targetMarker, origin)
+                                    if (mode === "pending" && edge && Math.abs(mouse.x - origin) > 3)
+                                        mode = edge
+                                    if (mode === "start" || mode === "end") {
+                                        const time = root.timeForDocX(mouse.x)
+                                        const snap = (mouse.modifiers & Qt.ShiftModifier) ? time :
+                                            tl.snapMarkerEdge(targetMarker.id, time, 6 * root.duration / Math.max(1, root.docWidth))
+                                        edgeTime = mode === "start" ? Math.max(0, Math.min(snap, targetMarker.endTime - 0.01))
+                                                                     : Math.min(root.duration, Math.max(snap, targetMarker.outputTime + 0.01))
+                                        return
+                                    }
                                     if (mode === "pending") {
                                         if (mouse.y > height && mouse.y > Math.abs(origin - mouse.x)) {
                                             mode = "select"
@@ -1042,6 +1068,8 @@ Item {
                                     }
                                 }
                                 onReleased: mouse => {
+                                    if (mode === "start") tl.resizeMarker(targetMarker.id, edgeTime, targetMarker.endTime)
+                                    if (mode === "end") tl.resizeMarker(targetMarker.id, targetMarker.outputTime, edgeTime)
                                     if (mode === "range") tl.addMarker(root.timeForDocX(origin), root.timeForDocX(mouse.x), "")
                                     if (mode === "select") root.endMarquee()
                                     if (mode === "pending") editor.beginScrubbing()
@@ -1057,27 +1085,38 @@ Item {
                                     mode = ""
                                 }
                                 onExited: if (!pressed) editor.endHoverPreview()
-                                Menu {
+                                EditorContextMenu {
                                     id: rulerMenu
-                                    MenuItem {
+                                    objectName: "editor.timeline.markerMenu"
+                                    EditorContextAction {
                                         text: qsTr("预渲染标记范围")
                                         enabled: !!rulerMouse.targetMarker && rulerMouse.targetMarker.endTime > rulerMouse.targetMarker.outputTime
                                                  && editor.exporter.mediaReady && !editor.exporter.preparing && !editor.exporter.isExporting
                                         onTriggered: editor.exporter.preparePreview([{start: rulerMouse.targetMarker.outputTime, end: rulerMouse.targetMarker.endTime}])
                                     }
-                                    MenuItem {
+                                    EditorContextAction {
                                         text: qsTr("添加标记")
                                         onTriggered: {
                                             const t = root.timeForDocX(rulerMouse.origin)
                                             tl.addMarker(t, t, "")
                                         }
                                     }
-                                    MenuItem {
+                                    EditorContextAction {
+                                        text: rulerMouse.targetMarker?.kind === "done" ? qsTr("恢复为待办") : qsTr("标为已完成")
+                                        enabled: !!rulerMouse.targetMarker
+                                        onTriggered: tl.setMarkerKind(rulerMouse.targetMarker.id, rulerMouse.targetMarker.kind === "done" ? "note" : "done")
+                                    }
+                                    EditorContextAction {
+                                        text: rulerMouse.targetMarker?.kind === "note" ? qsTr("取消待办") : qsTr("标为待办")
+                                        enabled: !!rulerMouse.targetMarker
+                                        onTriggered: tl.setMarkerKind(rulerMouse.targetMarker.id, rulerMouse.targetMarker.kind === "note" ? "point" : "note")
+                                    }
+                                    EditorContextAction {
                                         text: qsTr("删除此标记")
                                         enabled: !!rulerMouse.targetMarker
                                         onTriggered: tl.removeRecordingMarker(rulerMouse.targetMarker.id)
                                     }
-                                    MenuItem {
+                                    EditorContextAction {
                                         text: qsTr("清空所有标记")
                                         enabled: tl.recordingMarkers.length > 0
                                         onTriggered: tl.clearMarkers()
@@ -1133,36 +1172,36 @@ Item {
                                     segMenu.popup()
                                 }
                             }
-                            Menu {
+                            EditorContextMenu {
                                 id: segMenu
                                 property var targetSegment: ({})
-                                MenuItem { text: qsTr("复制主画面属性"); onTriggered: { tl.selectPrimarySegment(segMenu.targetSegment.id, false, false); tl.copySelectedClip() } }
-                                MenuItem { text: qsTr("选择粘贴属性…"); enabled: tl.hasSceneStyle && tl.canPasteAttributes; onTriggered: root.chooseAttributes() }
-                                MenuItem {
+                                EditorContextAction { text: qsTr("复制主画面属性"); onTriggered: { tl.selectPrimarySegment(segMenu.targetSegment.id, false, false); tl.copySelectedClip() } }
+                                EditorContextAction { text: qsTr("选择粘贴属性…"); enabled: tl.hasSceneStyle && tl.canPasteAttributes; onTriggered: root.chooseAttributes() }
+                                EditorContextAction {
                                     text: qsTr("预渲染所选片段")
                                     enabled: editor.exporter.mediaReady && !editor.exporter.preparing && !editor.exporter.isExporting
                                     onTriggered: root.prepareClips(segMenu.targetSegment)
                                 }
-                                MenuItem { text: qsTr("在播放头处分割"); onTriggered: tl.splitAtPlayhead() }
-                                MenuItem { text: qsTr("在播放头处定格"); enabled: tl.canFreeze; onTriggered: tl.freezePrimarySegmentAtPlayhead(segMenu.targetSegment.id) }
-                                MenuItem {
+                                EditorContextAction { text: qsTr("在播放头处分割"); onTriggered: tl.splitAtPlayhead() }
+                                EditorContextAction { text: qsTr("在播放头处定格"); enabled: tl.canFreeze; onTriggered: tl.freezePrimarySegmentAtPlayhead(segMenu.targetSegment.id) }
+                                EditorContextAction {
                                     text: qsTr("分离音频")
                                     visible: !segMenu.targetSegment.audioDetached
                                     enabled: tl.hasAudioWaveforms
                                     onTriggered: tl.detachAudioFromSegment(segMenu.targetSegment.id)
                                 }
-                                MenuItem {
+                                EditorContextAction {
                                     text: qsTr("重新关联到原视频")
                                     visible: !!segMenu.targetSegment.audioDetached
                                     onTriggered: tl.reattachAudioForId(segMenu.targetSegment.id)
                                 }
                                 MenuSeparator {}
-                                MenuItem { text: "0.5×"; onTriggered: tl.setPrimarySegmentRate(segMenu.targetSegment.id, 0.5) }
-                                MenuItem { text: "1×"; onTriggered: tl.setPrimarySegmentRate(segMenu.targetSegment.id, 1.0) }
-                                MenuItem { text: "1.5×"; onTriggered: tl.setPrimarySegmentRate(segMenu.targetSegment.id, 1.5) }
-                                MenuItem { text: "2×"; onTriggered: tl.setPrimarySegmentRate(segMenu.targetSegment.id, 2.0) }
+                                EditorContextAction { text: "0.5×"; onTriggered: tl.setPrimarySegmentRate(segMenu.targetSegment.id, 0.5) }
+                                EditorContextAction { text: "1×"; onTriggered: tl.setPrimarySegmentRate(segMenu.targetSegment.id, 1.0) }
+                                EditorContextAction { text: "1.5×"; onTriggered: tl.setPrimarySegmentRate(segMenu.targetSegment.id, 1.5) }
+                                EditorContextAction { text: "2×"; onTriggered: tl.setPrimarySegmentRate(segMenu.targetSegment.id, 2.0) }
                                 MenuSeparator {}
-                                MenuItem { text: qsTr("删除主片段"); onTriggered: tl.removePrimarySegmentById(segMenu.targetSegment.id) }
+                                EditorContextAction { text: qsTr("删除主片段"); onTriggered: tl.removePrimarySegmentById(segMenu.targetSegment.id) }
                             }
                             width: parent.width
                             height: root.primaryH
@@ -1582,14 +1621,14 @@ Item {
                                 onExited: if (!pressed) { hoverId = ""; hoverMode = "" }
                             }
 
-                            Menu {
+                            EditorContextMenu {
                                 id: zLaneMenu
-                                MenuItem { visible: zoomLaneMa.menuClipId === ""; height: visible ? implicitHeight : 0; text: qsTr("在此处添加缩放动画"); onTriggered: tl.createZoomRange(zoomLaneMa.menuClickTime, zoomLaneMa.menuClickTime) }
-                                MenuItem { visible: zoomLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("复制片段"); onTriggered: tl.copySelectedClip() }
-                                MenuItem { text: qsTr("粘贴片段"); enabled: tl.hasCopiedClip; onTriggered: tl.pasteClipAtPlayhead() }
-                                MenuItem { visible: zoomLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("选择粘贴属性…"); enabled: tl.canPasteAttributes; onTriggered: root.chooseAttributes() }
+                                EditorContextAction { visible: zoomLaneMa.menuClipId === ""; height: visible ? implicitHeight : 0; text: qsTr("在此处添加缩放动画"); onTriggered: tl.createZoomRange(zoomLaneMa.menuClickTime, zoomLaneMa.menuClickTime) }
+                                EditorContextAction { visible: zoomLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("复制片段"); onTriggered: tl.copySelectedClip() }
+                                EditorContextAction { text: qsTr("粘贴片段"); enabled: tl.hasCopiedClip; onTriggered: tl.pasteClipAtPlayhead() }
+                                EditorContextAction { visible: zoomLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("选择粘贴属性…"); enabled: tl.canPasteAttributes; onTriggered: root.chooseAttributes() }
                                 MenuSeparator { visible: zoomLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0 }
-                                MenuItem { visible: zoomLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("删除缩放动画"); onTriggered: tl.removeZoomById(zoomLaneMa.menuClipId) }
+                                EditorContextAction { visible: zoomLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("删除缩放动画"); onTriggered: tl.removeZoomById(zoomLaneMa.menuClipId) }
                             }
                             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: theme.hairline }
                         }
@@ -1717,14 +1756,14 @@ Item {
                                 onExited: if (!pressed) { hoverId = ""; hoverMode = "" }
                             }
 
-                            Menu {
+                            EditorContextMenu {
                                 id: smLaneMenu
-                                MenuItem { visible: smLaneMa.menuClipId === ""; height: visible ? implicitHeight : 0; text: qsTr("在此处添加屏幕 3D"); onTriggered: tl.createMotionRange("screen", smLaneMa.menuClickTime, smLaneMa.menuClickTime) }
-                                MenuItem { visible: smLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("复制片段"); onTriggered: tl.copySelectedClip() }
-                                MenuItem { text: qsTr("粘贴片段"); enabled: tl.hasCopiedClip; onTriggered: tl.pasteClipAtPlayhead() }
-                                MenuItem { visible: smLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("选择粘贴属性…"); enabled: tl.canPasteAttributes; onTriggered: root.chooseAttributes() }
+                                EditorContextAction { visible: smLaneMa.menuClipId === ""; height: visible ? implicitHeight : 0; text: qsTr("在此处添加屏幕 3D"); onTriggered: tl.createMotionRange("screen", smLaneMa.menuClickTime, smLaneMa.menuClickTime) }
+                                EditorContextAction { visible: smLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("复制片段"); onTriggered: tl.copySelectedClip() }
+                                EditorContextAction { text: qsTr("粘贴片段"); enabled: tl.hasCopiedClip; onTriggered: tl.pasteClipAtPlayhead() }
+                                EditorContextAction { visible: smLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("选择粘贴属性…"); enabled: tl.canPasteAttributes; onTriggered: root.chooseAttributes() }
                                 MenuSeparator { visible: smLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0 }
-                                MenuItem { visible: smLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("删除屏幕 3D"); onTriggered: tl.removeMotionById("screen", smLaneMa.menuClipId) }
+                                EditorContextAction { visible: smLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("删除屏幕 3D"); onTriggered: tl.removeMotionById("screen", smLaneMa.menuClipId) }
                             }
                             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: theme.hairline }
                         }
@@ -1852,14 +1891,14 @@ Item {
                                 onExited: if (!pressed) { hoverId = ""; hoverMode = "" }
                             }
 
-                            Menu {
+                            EditorContextMenu {
                                 id: cmLaneMenu
-                                MenuItem { visible: cmLaneMa.menuClipId === ""; height: visible ? implicitHeight : 0; text: qsTr("在此处添加摄像运动"); onTriggered: tl.createMotionRange("camera", cmLaneMa.menuClickTime, cmLaneMa.menuClickTime) }
-                                MenuItem { visible: cmLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("复制片段"); onTriggered: tl.copySelectedClip() }
-                                MenuItem { text: qsTr("粘贴片段"); enabled: tl.hasCopiedClip; onTriggered: tl.pasteClipAtPlayhead() }
-                                MenuItem { visible: cmLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("选择粘贴属性…"); enabled: tl.canPasteAttributes; onTriggered: root.chooseAttributes() }
+                                EditorContextAction { visible: cmLaneMa.menuClipId === ""; height: visible ? implicitHeight : 0; text: qsTr("在此处添加摄像运动"); onTriggered: tl.createMotionRange("camera", cmLaneMa.menuClickTime, cmLaneMa.menuClickTime) }
+                                EditorContextAction { visible: cmLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("复制片段"); onTriggered: tl.copySelectedClip() }
+                                EditorContextAction { text: qsTr("粘贴片段"); enabled: tl.hasCopiedClip; onTriggered: tl.pasteClipAtPlayhead() }
+                                EditorContextAction { visible: cmLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("选择粘贴属性…"); enabled: tl.canPasteAttributes; onTriggered: root.chooseAttributes() }
                                 MenuSeparator { visible: cmLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0 }
-                                MenuItem { visible: cmLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("删除摄像运动"); onTriggered: tl.removeMotionById("camera", cmLaneMa.menuClipId) }
+                                EditorContextAction { visible: cmLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0; text: qsTr("删除摄像运动"); onTriggered: tl.removeMotionById("camera", cmLaneMa.menuClipId) }
                             }
                             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: theme.hairline }
                         }
@@ -2034,51 +2073,51 @@ Item {
                                 onExited: if (!pressed) { hoverId = ""; hoverMode = "" }
                             }
 
-                            Menu {
+                            EditorContextMenu {
                                 id: ovLaneMenu
-                                MenuItem {
+                                EditorContextAction {
                                     visible: ovLaneMa.menuClipId === ""
                                     height: visible ? implicitHeight : 0
                                     text: qsTr("在播放头添加画面特效选区")
                                     onTriggered: tl.addScreenEffectClipAtPlayhead()
                                 }
-                                MenuItem { visible: ovLaneMa.menuClipId !== "" && ovLaneMa.menuClipKind !== "screenEffect" && ovLaneMa.menuClipKind !== "keyboardHint"; height: visible ? implicitHeight : 0; text: qsTr("复制片段"); onTriggered: tl.copySelectedClip() }
-                                MenuItem { text: qsTr("粘贴片段"); enabled: tl.hasCopiedClip; onTriggered: tl.pasteClipAtPlayhead() }
-                                MenuItem { visible: ovLaneMa.menuClipId !== "" && ovLaneMa.menuClipKind !== "screenEffect" && ovLaneMa.menuClipKind !== "keyboardHint"; height: visible ? implicitHeight : 0; text: qsTr("选择粘贴属性…"); enabled: tl.canPasteAttributes; onTriggered: root.chooseAttributes() }
-                                MenuItem {
+                                EditorContextAction { visible: ovLaneMa.menuClipId !== "" && ovLaneMa.menuClipKind !== "screenEffect" && ovLaneMa.menuClipKind !== "keyboardHint"; height: visible ? implicitHeight : 0; text: qsTr("复制片段"); onTriggered: tl.copySelectedClip() }
+                                EditorContextAction { text: qsTr("粘贴片段"); enabled: tl.hasCopiedClip; onTriggered: tl.pasteClipAtPlayhead() }
+                                EditorContextAction { visible: ovLaneMa.menuClipId !== "" && ovLaneMa.menuClipKind !== "screenEffect" && ovLaneMa.menuClipKind !== "keyboardHint"; height: visible ? implicitHeight : 0; text: qsTr("选择粘贴属性…"); enabled: tl.canPasteAttributes; onTriggered: root.chooseAttributes() }
+                                EditorContextAction {
                                     visible: ovLaneMa.menuClipKind === "keyboardHint"
                                     height: visible ? implicitHeight : 0
                                     text: qsTr("在此分割键盘提示")
                                     enabled: ovLaneMa.splitAvailable
                                     onTriggered: tl.splitKeyboardHint(ovLaneMa.menuClipId, ovLaneMa.splitAt)
                                 }
-                                MenuItem {
+                                EditorContextAction {
                                     visible: ovLaneMa.menuClipKind === "keyboardHint"
                                     height: visible ? implicitHeight : 0
                                     text: ovLaneMa.menuKbHidden ? qsTr("显示键盘提示") : qsTr("隐藏键盘提示")
                                     onTriggered: tl.toggleKeyboardHintHidden(ovLaneMa.menuClipId)
                                 }
-                                MenuItem {
+                                EditorContextAction {
                                     visible: ovLaneMa.menuClipKind === "keyboardHint"
                                     height: visible ? implicitHeight : 0
                                     text: ovLaneMa.menuKbMuted ? qsTr("恢复打字音效") : qsTr("静音打字音效")
                                     onTriggered: tl.toggleKeyboardHintMuted(ovLaneMa.menuClipId)
                                 }
-                                MenuItem {
+                                EditorContextAction {
                                     visible: ovLaneMa.menuClipKind === "video"
                                     height: visible ? implicitHeight : 0
                                     text: qsTr("在播放头处定格")
                                     onTriggered: tl.freezeVideoOverlayAtPlayhead(ovLaneMa.menuClipId)
                                 }
                                 MenuSeparator { visible: ovLaneMa.menuClipKind === "sticker" || ovLaneMa.menuClipKind === "video" || ovLaneMa.menuClipKind === "animation"; height: visible ? implicitHeight : 0 }
-                                MenuItem {
+                                EditorContextAction {
                                     visible: ovLaneMa.menuClipKind === "sticker" || ovLaneMa.menuClipKind === "video" || ovLaneMa.menuClipKind === "animation"
                                     height: visible ? implicitHeight : 0
                                     text: ovLaneMa.menuAboveCamera ? qsTr("置于摄像头下方") : qsTr("置于摄像头上方")
                                     onTriggered: tl.setOverlayAboveCamera(ovLaneMa.menuClipKind, ovLaneMa.menuClipId, !ovLaneMa.menuAboveCamera)
                                 }
                                 MenuSeparator { visible: ovLaneMa.menuClipId !== ""; height: visible ? implicitHeight : 0 }
-                                MenuItem {
+                                EditorContextAction {
                                     visible: ovLaneMa.menuClipId !== ""
                                     height: visible ? implicitHeight : 0
                                     text: ovLaneMa.menuClipKind === "screenEffect" ? qsTr("删除画面特效选区")
@@ -2265,19 +2304,19 @@ Item {
                                 onExited: if (!pressed) { hoverId = ""; hoverMode = "" }
                             }
 
-                            Menu {
+                            EditorContextMenu {
                                 id: audioLaneMenu
-                                MenuItem {
+                                EditorContextAction {
                                     visible: audioLaneMa.menuIsDetached
                                     text: qsTr("重新关联到原视频")
                                     onTriggered: tl.reattachAudioForId(audioLaneMa.menuClipId)
                                 }
-                                MenuItem {
+                                EditorContextAction {
                                     text: audioLaneMa.menuIsMuted ? qsTr("取消静音") : qsTr("静音")
                                     onTriggered: tl.setAudioClipMuted(audioLaneMa.menuClipId, !audioLaneMa.menuIsMuted)
                                 }
                                 MenuSeparator {}
-                                MenuItem { text: qsTr("删除音频片段"); onTriggered: tl.removeAudioClipById(audioLaneMa.menuClipId) }
+                                EditorContextAction { text: qsTr("删除音频片段"); onTriggered: tl.removeAudioClipById(audioLaneMa.menuClipId) }
                             }
                             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: theme.hairline }
                         }
@@ -2430,13 +2469,13 @@ Item {
                                 onExited: if (!pressed) { hoverId = ""; hoverMode = "" }
                             }
 
-                            Menu {
+                            EditorContextMenu {
                                 id: subtitleLaneMenu
-                                MenuItem { text: qsTr("在播放头处添加字幕"); onTriggered: tl.addSubtitleAtPlayhead() }
-                                MenuItem { text: qsTr("导入 SRT 字幕…"); onTriggered: srtImportDialog.open() }
-                                MenuItem { visible: tl.subtitleCount > 0; text: qsTr("导出 SRT 字幕…"); onTriggered: srtExportDialog.open() }
+                                EditorContextAction { text: qsTr("在播放头处添加字幕"); onTriggered: tl.addSubtitleAtPlayhead() }
+                                EditorContextAction { text: qsTr("导入 SRT 字幕…"); onTriggered: srtImportDialog.open() }
+                                EditorContextAction { visible: tl.subtitleCount > 0; text: qsTr("导出 SRT 字幕…"); onTriggered: srtExportDialog.open() }
                                 MenuSeparator { visible: subtitleLaneMa.menuClipId !== "" }
-                                MenuItem { visible: subtitleLaneMa.menuClipId !== ""; text: qsTr("删除字幕"); onTriggered: tl.removeSubtitleById(subtitleLaneMa.menuClipId) }
+                                EditorContextAction { visible: subtitleLaneMa.menuClipId !== ""; text: qsTr("删除字幕"); onTriggered: tl.removeSubtitleById(subtitleLaneMa.menuClipId) }
                             }
                             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: theme.hairline }
                         }
@@ -2568,9 +2607,9 @@ Item {
                                 onExited: if (!pressed) hoverId = ""
                             }
 
-                            Menu {
+                            EditorContextMenu {
                                 id: syncLaneMenu
-                                MenuItem { text: qsTr("删除摄像头同步点"); onTriggered: tl.removeCameraSyncAnchor(syncLaneMa.menuAnchorId) }
+                                EditorContextAction { text: qsTr("删除摄像头同步点"); onTriggered: tl.removeCameraSyncAnchor(syncLaneMa.menuAnchorId) }
                             }
                             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: theme.hairline }
                         }

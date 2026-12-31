@@ -7,6 +7,7 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QThread>
+#include <QUrl>
 #include <cmath>
 namespace dogsc {
 namespace {
@@ -164,14 +165,36 @@ void AppPreferences::setAiCustomCliCommand(const QString &cmd) {
 }
 QString AppPreferences::asrBackend() const {
     const QString raw = value("ai.asr.backend", "auto").toString().trimmed();
-    if (raw == "whisperApi" || raw == "whisperCli")
+    if (raw == "whisperApi" || raw == "whisperCli" || raw == "senseVoice")
         return raw;
     return QStringLiteral("auto");
 }
 void AppPreferences::setAsrBackend(const QString &backend) {
     const QString b =
-        (backend == "whisperApi" || backend == "whisperCli") ? backend : QStringLiteral("auto");
+        (backend == "whisperApi" || backend == "whisperCli" || backend == "senseVoice") ? backend : QStringLiteral("auto");
     setValue("ai.asr.backend", b);
+}
+QString AppPreferences::asrApiKey() const {
+    return value("ai.asr.key").toString().trimmed();
+}
+void AppPreferences::setAsrApiKey(const QString &key) {
+    setValue("ai.asr.key", key.trimmed());
+}
+QString AppPreferences::transcriptionKey() const {
+    if (!asrApiKey().isEmpty())
+        return asrApiKey();
+    const QUrl chat(aiApiBaseUrl()), speech(asrApiUrl());
+    // Never forward a chat credential to another origin.
+    if (asrApiUrl().isEmpty() || (chat.scheme() == speech.scheme() && chat.host() == speech.host() &&
+                                  chat.port() == speech.port()))
+        return aiApiKey();
+    return {};
+}
+QString AppPreferences::localSpeechModel() const {
+    return value("ai.asr.local-model").toString().trimmed();
+}
+void AppPreferences::setLocalSpeechModel(const QString &model) {
+    setValue("ai.asr.local-model", model.trimmed());
 }
 QString AppPreferences::asrApiUrl() const {
     return value("ai.asr.api-url", "").toString().trimmed();

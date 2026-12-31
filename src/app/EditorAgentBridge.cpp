@@ -706,6 +706,9 @@ QJsonObject EditorAgentBridge::applySingleAction(const QJsonObject &action,
         else marker.sourceId = seg->resolvedSourceId();
         marker.duration = std::clamp(action["duration"].toDouble(), 0.0, map.duration() - start);
         marker.label = action["name"].toString().trimmed();
+        const auto kind = action["kind"].toString();
+        if (kind == "note" || kind == "done")
+            marker.kind = kind;
         working.recordingMarkers.push_back(marker);
         notes.push_back(QStringLiteral("添加时间线标记"));
         return {{"type", type}, {"ok", true}, {"id", marker.id}};

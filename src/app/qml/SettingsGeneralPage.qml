@@ -132,12 +132,12 @@ Column {
                         onClicked: languageMenu.open()
                     }
                     ToolTipText { hovered: languageArea.containsMouse; text: qsTr("切换后立即生效，无需重新打开 DogSC") }
-                    Menu {
+                    EditorContextMenu {
                         id: languageMenu
                         y: languageButton.height + 4
                         Repeater {
                             model: language.labels
-                            delegate: MenuItem {
+                            delegate: EditorContextAction {
                                 required property int index
                                 required property string modelData
                                 text: modelData

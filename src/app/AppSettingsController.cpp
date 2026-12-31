@@ -129,6 +129,12 @@ void AppSettingsController::setAiCustomCliCommand(const QString &cmd) {
 void AppSettingsController::setAsrBackend(const QString &backend) {
     m_preferences->setAsrBackend(backend);
 }
+void AppSettingsController::setAsrApiKey(const QString &v) {
+    m_preferences->setAsrApiKey(v);
+}
+void AppSettingsController::setLocalSpeechModel(const QString &v) {
+    m_preferences->setLocalSpeechModel(v);
+}
 void AppSettingsController::setAsrApiUrl(const QString &url) {
     m_preferences->setAsrApiUrl(url);
 }

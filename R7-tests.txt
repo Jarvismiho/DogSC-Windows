@@ -1,0 +1,558 @@
+﻿DogSC for Windows 0.4.3 R7 真实在线验收
+
+使用编辑器控制器，测试工程和设置独立。语音测试使用 Windows 生成的普通话旁白，时长约 7.53 秒，未上传用户的录音、录屏、摄像头或个人工程。没有将录音、密钥或用户配置打包。
+
+1. Codex 聊天
+使用这台电脑上已经登录的 Codex，以独立测试工程开启编辑器的工程连接。第一轮询问 30 帧每秒的视频 3 秒有多少帧，要求附上随机生成的校验码。第二轮只给出新的时长 5 秒，要求沿用原帧率和校验码。回答分别为 90 帧和 150 帧，后缀相同，已验证上下文。未验证使用 Codex 自动完成复杂剪辑。
+
+2. 真实在线转写
+首次尝试公开 Whisper 演示时服务返回错误，该次未通过。R7 使用 FunAudioLLM / SenseVoice 的 speaker_subtitles 在线服务。实际调用由 DogSC 发起，编辑器从黑色视频和合成旁白导出纯音频，在线返回 3 条带时间的字幕，写到时间线，再撤销并确认字幕回到空状态。测试发现服务可能把一人误分为两人，R7 去掉了自动添加的说话人编号。字幕时间来自服务返回的 SRT。
+https://huggingface.co/spaces/FunAudioLLM/SenseVoice
+
+最终在线测试输出（字幕时间单位为秒，每行是起点和时长）
+PASS   : EditorWindowTests::initTestCase()
+QINFO  : EditorWindowTests::liveCodexConversation() Codex first response "90-46760081"
+QINFO  : EditorWindowTests::liveCodexConversation() Codex follow-up "150-46760081"
+PASS   : EditorWindowTests::liveCodexConversation()
+PASS   : EditorWindowTests::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 23833ms
+PASS   : EditorWindowTests::initTestCase()
+QINFO  : EditorWindowTests::speechProjectRoundTrip() SenseVoice online timeline captions "今天我们测试语音识别。请打开视频编辑器。添加一段字幕。"
+QINFO  : EditorWindowTests::speechProjectRoundTrip() Cue start / duration 0 2.7
+QINFO  : EditorWindowTests::speechProjectRoundTrip() Cue start / duration 2.96 2.39
+QINFO  : EditorWindowTests::speechProjectRoundTrip() Cue start / duration 5.35 1.75
+PASS   : EditorWindowTests::speechProjectRoundTrip()
+PASS   : EditorWindowTests::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 3309ms
+
+3. 本地检查
+24 组常规测试通过。常规批次中要求在线授权的两项另行运行，结果见上文。R7 未重新测试所有硬件、Mac 真机及其他付费 API。在线服务可能排队、调整接口或停止服务，此次结果仅代表这台电脑上的实测。
+
+常规测试组
+gpu_render_contracts
+frame_render_contracts
+recorder_shell_smoke
+export_contracts
+preview_item_contracts
+recorder_control_contracts
+media_preparation_contracts
+editor_thumbnail_contracts
+editor_window_contracts
+project_workspace_contracts
+editor_media_session_contracts
+editor_session_contracts
+editor_audio_contracts
+app_shell_contracts
+editor_playback_contracts
+asset_library_contracts
+preview_surface_contracts
+project_opening_contracts
+recording_contracts
+editor_command_contracts
+app_preferences_contracts
+storage_contracts
+project_interchange
+core_contracts
+
+app-shell-results.txt
+PASS   : AppShellTests::initTestCase()
+PASS   : AppShellTests::dailyUpdateWaitsForIdleAndHonorsOptOut()
+PASS   : AppShellTests::captureKeyFromSettingsPage()
+PASS   : AppShellTests::shortcutEditsPersistAndRejectConflictingAliases()
+PASS   : AppShellTests::systemLocaleSurvivesWorkerMtaTeardown()
+PASS   : AppShellTests::stringsTablesParseLikeFoundation()
+PASS   : AppShellTests::languageResolutionPrefersTheFirstServableLanguage()
+PASS   : AppShellTests::formatFollowsStringFormatSpecifiers()
+PASS   : AppShellTests::languageSwitchRetranslatesOpenQml()
+PASS   : AppShellTests::everyLineIconDrawsInsideItsGrid()
+PASS   : AppShellTests::dialogsChooseTheirDefaultAndCancelActions()
+PASS   : AppShellTests::themeFollowsTheSavedAppearance()
+PASS   : AppShellTests::settingsWriteTheOriginalKeys()
+PASS   : AppShellTests::permissionsReadTheWindowsPrivacySwitches()
+PASS   : AppShellTests::settingsWindowShowsEveryPage()
+PASS   : AppShellTests::dialogWindowAnswersWithTheTypedName()
+PASS   : AppShellTests::trayMenuOpensAboveThePointerAndRunsItsCommands()
+PASS   : AppShellTests::singleInstanceGuardAndSettingWork()
+PASS   : AppShellTests::defaultExportSpecSettingsRoundTrip()
+PASS   : AppShellTests::updateCheckerContracts()
+PASS   : AppShellTests::appIconIsTheRecordMark()
+PASS   : AppShellTests::phase4FoldersScrollMemoryAndCompactHevcContracts()
+PASS   : AppShellTests::phase11ShortcutsUpdateAndExportCacheSettingsContract()
+PASS   : AppShellTests::phase12I18nCompletenessContract()
+PASS   : AppShellTests::cleanupTestCase()
+Totals: 25 passed, 0 failed, 0 skipped, 0 blacklisted, 435ms
+
+asset-library-results.txt
+PASS   : AssetLibraryTests::initTestCase()
+PASS   : AssetLibraryTests::inspectorOffersSystemTouchDotAndHidden()
+PASS   : AssetLibraryTests::systemArrowRastersWithHotspotInsideArtwork()
+PASS   : AssetLibraryTests::touchDotIsARoundVectorDot()
+PASS   : AssetLibraryTests::descriptorsLocalizeVariantSuffixes()
+PASS   : AssetLibraryTests::scanGroupsWindowsSetsAndKeepsLargestResolution()
+PASS   : AssetLibraryTests::catalogPublishesScanResult()
+PASS   : AssetLibraryTests::wicThumbnailsBoundAndCrop()
+PASS   : AssetLibraryTests::thumbnailCacheIsSharedAndBounded()
+PASS   : AssetLibraryTests::cleanupTestCase()
+Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 185ms
+
+audio-results.txt
+PASS   : AudioTests::initTestCase()
+PASS   : AudioTests::insertsGapsAndJoinsFollowTheOutputClock()
+PASS   : AudioTests::retimedSlicesKeepPitchAndConsumeTheScaledSource()
+PASS   : AudioTests::mixAppliesSegmentGainsExactlyAndClamps()
+PASS   : AudioTests::vocalLoudnessAnalyzerAndSoftKneeLimiter()
+PASS   : AudioTests::detachedAudioSuppressesPrimaryAndAudioClipsMixWithFades()
+PASS   : AudioTests::speechDuckingReducesBackgroundAudioDuringSubtitles()
+PASS   : AudioTests::originalFoleyBanksMatchMacTiming()
+PASS   : AudioTests::portableFeedbackHasBoundedNonSilentTransients()
+PASS   : AudioTests::interactionSoundPcmMixingAndZeroCostBypass()
+PASS   : AudioTests::phase14SpeedTransitionAudioAndCameraClockContract()
+PASS   : AudioTests::cleanupTestCase()
+Totals: 12 passed, 0 failed, 0 skipped, 0 blacklisted, 405ms
+
+core-results.txt
+PASS   : CoreTests::initTestCase()
+PASS   : CoreTests::patternTilesKeepAuthoredDensityQuantizationAndTransparentOverlay()
+PASS   : CoreTests::backgroundTileDensityScalesWithTheCanvasRatherThanWindowDpi()
+PASS   : CoreTests::persistedRippleRepairOnlyTargetsConsumedReturnsAtRealGaps()
+PASS   : CoreTests::motionRemovalRestoresPreferredReturnAndRejectsInvalidReplacement()
+PASS   : CoreTests::rippleCutsRestoreAuthoredPhasesAtTheNearSide()
+PASS   : CoreTests::rippleJunctionRestartsADeletedEntranceAndPreservesZeroReturns()
+PASS   : CoreTests::tailCutKeepsTransitionIntentButCutsVisibleOverlays()
+PASS   : CoreTests::expandingTrimRespectsSourceBoundsAfterReordering()
+PASS   : CoreTests::restoringBoundaryGapsCopiesAudioAndOnlyShiftsAtTheJunction()
+PASS   : CoreTests::mergingStructuralSplitsRequiresMatchingAudioAndRate()
+PASS   : CoreTests::reorderingMovesStartOwnedEffectsAndResolvesNewOverlaps()
+PASS   : CoreTests::automaticZoomUsesOneEnvelopeForAContinuousInteraction()
+PASS   : CoreTests::automaticZoomRepairRecognizesOnlyUntouchedPlannerTracks()
+PASS   : CoreTests::pointerFinalizationAlignsBeforePlanningAndHonorsCancellation()
+PASS   : CoreTests::recordingPointerKeepsClickPrecisionAndPauseClock()
+PASS   : CoreTests::recordingPointerTracksWindowGeometryAndSortsExceptionalOrder()
+PASS   : CoreTests::cursorRefreshKeepsVideoPhaseAndCropMembership()
+PASS   : CoreTests::framePlanUsesMediaBoundaryAndStableOpeningRoster()
+PASS   : CoreTests::preparedFrameTracksPreserveLayerOrderAndGeometry()
+PASS   : CoreTests::cursorShapesShareClickSizeAndKeepTheirHotspots()
+PASS   : CoreTests::frameFocusAndChromeKeepAuthoredDefaults()
+PASS   : CoreTests::elementOpeningsUseStableRosterAndOffCanvasTravel()
+PASS   : CoreTests::compositionGeometryScalesIdenticallyForPreviewAndExport()
+PASS   : CoreTests::splittingAndRetimingPreserveAuthoredAnimationDurations()
+PASS   : CoreTests::joinedStickersKeepBackdropHiddenAcrossTheHandoff()
+PASS   : CoreTests::exportRequiresMediaAccordingToEditsRatherThanCaptureSwitches()
+PASS   : CoreTests::validationRejectsInvalidEditsWithoutClampingThem()
+PASS   : CoreTests::projectPointerBridgesCutsButKeepsClicksExact()
+PASS   : CoreTests::automaticFocusKeepsRestAreaAndEvictsInspectorVariants()
+PASS   : CoreTests::screenMotionKeepsPixelOffsetsAndProjectionPivotsContinuous()
+PASS   : CoreTests::projectSchemaMigrationPreservesMarkersAndMedia()
+PASS   : CoreTests::cameraMotionChainsAndReturnsWithoutSubframeFlashes()
+PASS   : CoreTests::timelineWireFormatPreservesUUIDAudioAndEveryTrack()
+PASS   : CoreTests::typedClipsRetainLegacyDefaultsAndRejectMissingRequiredFields()
+PASS   : CoreTests::zoomDecodeAndFramingRespectSourceAnchors()
+PASS   : CoreTests::touchingManualZoomsInterpolateFramedEndpoints()
+PASS   : CoreTests::trimmingTheOutputTailDoesNotEraseAuthoredZoomContent()
+PASS   : CoreTests::recordingChoicesKeepTheOriginalDecodeDefaults()
+PASS   : CoreTests::frameGapDiagnosticsRetainConsecutiveStalls()
+PASS   : CoreTests::pointerRemainsCausalAcrossIdleGaps()
+PASS   : CoreTests::pointerSpringReachesEveryClickAndKeepsTheCacheBounded()
+PASS   : CoreTests::nonUniformPointerKnotsDoNotOvershootOrReverse()
+PASS   : CoreTests::concurrentCacheRequestsShareOneBuildAndCancellationDoesNotPoisonIt()
+PASS   : CoreTests::sourceCanvasDefaultsAndNativeDimensions()
+PASS   : CoreTests::styleAliasesStrictTypesAndFrameChanges()
+PASS   : CoreTests::openingKeepsAllEnabledElementsInsideItsDuration()
+PASS   : CoreTests::cursorLegacySettingsAndEffectDurations()
+PASS   : CoreTests::reorderedRetimedCuts()
+PASS   : CoreTests::cutSeedsRetainMetadataWithoutInventingClicks()
+PASS   : CoreTests::outputUsesIntegerPresentationTimes()
+PASS   : CoreTests::auxiliaryClockAndPointerPreroll()
+PASS   : CoreTests::auxiliaryPlansRespectRealGapsAndRationalCuts()
+PASS   : CoreTests::unavailableLeadAndSyncKnotsUseTheOriginalClock()
+PASS   : CoreTests::projectiveMappingRoundTripsAndHitsEdges()
+PASS   : CoreTests::cameraFillPreservesSourceGeometry()
+PASS   : CoreTests::authoredCurvesColorsAndHalfOpenRanges()
+PASS   : CoreTests::workspaceCompressionAccountsForScreenPressure()
+PASS   : CoreTests::isoTrackRangesFollowEditListsAndPreferredTransform()
+PASS   : CoreTests::cameraLetterboxFindsBarsButNotDarkOrFullFrames()
+PASS   : CoreTests::cameraLetterboxStableCropIgnoresOutliers()
+PASS   : CoreTests::openingRosterKeepsAuthoredOrderAndFirstFrameStickers()
+PASS   : CoreTests::waveformAccumulatorKeepsTimestampGapsAndExactBucketEdges()
+PASS   : CoreTests::waveformNormalizationAndCancellation()
+PASS   : CoreTests::exportCodecQualityTiersAndDimensions()
+PASS   : CoreTests::cameraBeautyAndCameraOnlyConfigContracts()
+PASS   : CoreTests::batchBCDataModelsAndDetachReattachContracts()
+PASS   : CoreTests::subtitleSrtAndPerSegmentAppearanceTransitionContracts()
+PASS   : CoreTests::animationClipAndSpeechDuckingJsonAndSceneContracts()
+PASS   : CoreTests::freezeFramePrimaryAndOverlayContracts()
+PASS   : CoreTests::slowPushInAnd3DAutoFollowContracts()
+PASS   : CoreTests::cameraMaskLiveFramingContracts()
+PASS   : CoreTests::subtitleCuesStayGluedWhenPrimarySegmentsReorder()
+PASS   : CoreTests::naturalCameraBeautyRegionMaskAndContinuityContracts()
+PASS   : CoreTests::phase6ScreenOpticsColorGradingAndCursorContracts()
+PASS   : CoreTests::keyboardHintsAndInteractionSoundCore()
+PASS   : CoreTests::phase8TrackLocksMarkersAndSeamContract()
+PASS   : CoreTests::phase9MediaFoldersTitleStyleAndHtmlEditingContract()
+PASS   : CoreTests::phase10SpeechAnalysisAndSoundSynthContract()
+PASS   : CoreTests::phase13RangeMarkersAndRecordingHandoffContract()
+PASS   : CoreTests::cleanupTestCase()
+Totals: 81 passed, 0 failed, 0 skipped, 0 blacklisted, 31ms
+
+editor-results.txt
+PASS   : EditorTests::initTestCase()
+PASS   : EditorTests::movingAnOldStickerDoesNotOverwriteCreationPreferences()
+PASS   : EditorTests::viewportCullsLargeDocumentsAndRetainsOffscreenEdits()
+PASS   : EditorTests::waveformUsesEditedMediaClockAndAStableSamplingWindow()
+PASS   : EditorTests::timelineZoomIsClampedToThePolicyRange()
+PASS   : EditorTests::zoomInputCoalescesDeltasAndFlushesFinalValueBeforeMouseUp()
+PASS   : EditorTests::overlayPlacementFitsTheTailAndDeletionRestoresItsSelectionOnUndo()
+PASS   : EditorTests::batchFailsAtomicallyAndInverseRunsInReverseOrder()
+PASS   : EditorTests::staleDomainCannotOverwriteANewerEdit()
+PASS   : EditorTests::commandsCompareAllFieldsIncludingOnesOmittedFromSerialization()
+PASS   : EditorTests::zoomRemovalAndReturnRepairUndoTogether()
+PASS   : EditorTests::previewDoesNotPublishOrAutosaveUntilOneCommit()
+PASS   : EditorTests::continuousBeginPreservesTheFirstValueAndUpgradesAutosavePolicy()
+PASS   : EditorTests::replacementAndExternalActionsResolveTheDraftPolicy()
+PASS   : EditorTests::motionCanvasScopeWritesOnlyTheSelectedTarget()
+PASS   : EditorTests::zoomGestureCommitsItsNeighborsAndCreationDefaultAsOneUndo()
+PASS   : EditorTests::exportSettingsDoNotReplaceTheVisibleEditUndoStep()
+PASS   : EditorTests::externalDocumentChangesInvalidatePreviewAndStaleUndoIsRetained()
+PASS   : EditorTests::noOpAndTrackSelectionsDoNotManufactureHistory()
+PASS   : EditorTests::waveformCacheIsVersionedValidatedAndBounded()
+PASS   : EditorTests::waveformLoaderReusesDataAndNeverCachesFailures()
+PASS   : EditorTests::mergedWaveformEnvelopeRespectsClockGainAndCells()
+PASS   : EditorTests::waveformEnvelopePathFollowsCompactAndExpandedBands()
+PASS   : EditorTests::cleanupTestCase()
+Totals: 24 passed, 0 failed, 0 skipped, 0 blacklisted, 54ms
+
+editor-window-results.txt
+PASS   : EditorWindowTests::initTestCase()
+PASS   : EditorWindowTests::localAndRemoteSpeechContracts()
+SKIP   : EditorWindowTests::speechProjectRoundTrip() Run with a synthetic speech project
+SKIP   : EditorWindowTests::liveCodexConversation() Opt-in: real Codex requests using a disposable empty project
+PASS   : EditorWindowTests::compatibleServiceContracts()
+PASS   : EditorWindowTests::cacheOwnership()
+SKIP   : EditorWindowTests::realProjectAcceptance() Set DOGSC_QA_PROJECT to a copy named check.dogscproject
+PASS   : EditorWindowTests::inspectorRoutingFollowsSelectionAndPreservesOpening()
+PASS   : EditorWindowTests::cropPresentationGatesToolbarActionsAtomically()
+PASS   : EditorWindowTests::workspaceLayoutGeometryAndCropMathMatchUpstream()
+PASS   : EditorWindowTests::persistenceBadgeNoticeSymbolsAndTransportFormat()
+PASS   : EditorWindowTests::editorControllerOpensRenamesUndoesCropsAndSavesThroughWorkspace()
+PASS   : EditorWindowTests::editorWindowQmlLoadsWithoutWarnings()
+PASS   : EditorWindowTests::timelineRulerMagneticSnapAndClipMath()
+PASS   : EditorWindowTests::timelineControllerEditsPrimaryZoomMotionOverlayAndMarkers()
+PASS   : EditorWindowTests::inspectorControlsContinuousUndoAndScenePresets()
+PASS   : EditorWindowTests::exportControllerEstimatesValidatesSettingsAndDrivesSheet()
+PASS   : EditorWindowTests::canvasDirectManipulationSnapsAndCommitsAndZoomEnvelopePaints()
+PASS   : EditorWindowTests::projectMediaExchangeLinearFocusAndCameraSyncContracts()
+PASS   : EditorWindowTests::clipClipboardEffectTransferDragHudAndScreenMotionDefaults()
+PASS   : EditorWindowTests::firstUseTourCardPlacementStateAndPersistence()
+PASS   : EditorWindowTests::projectCatalogSnapshotAndRecentProjectsContract()
+PASS   : EditorWindowTests::batchBTimelineMultiSelectDetachAndBatchCLibraryContracts()
+PASS   : EditorWindowTests::subtitleTrackPerSegmentStyleAndPipCanvasInteractionContracts()
+PASS   : EditorWindowTests::animationTrackAgentBridgeAndAiAssistantContracts()
+PASS   : EditorWindowTests::phase3BCanvasPeerAlignmentReorderAndAiPauseGroupsContract()
+PASS   : EditorWindowTests::phase4FoldersLibraryReconnectDedupAndRecordingOverlayContracts()
+PASS   : EditorWindowTests::phase6InspectorEffectsLooksCursorTimelineAndExportMissingMediaContracts()
+PASS   : EditorWindowTests::phase7InteractionSoundAuditionAndBuiltInScoreContracts()
+PASS   : EditorWindowTests::phase8VoiceoverLocksSeamAndWheelScaleContract()
+PASS   : EditorWindowTests::phase9LibraryFoldersTrimRecentTitleAndTalkingHeadContract()
+PASS   : EditorWindowTests::phase10AgentCatalogMcpFeedbackAndAsrContract()
+PASS   : EditorWindowTests::phase12SpeechCutReviewWorkflowContract()
+PASS   : EditorWindowTests::cleanupTestCase()
+Totals: 31 passed, 0 failed, 3 skipped, 0 blacklisted, 4417ms
+
+export-results.txt
+PASS   : ExportTests::initTestCase()
+PASS   : ExportTests::encodingPolicyMatchesTheOriginal()
+PASS   : ExportTests::fileTransactionNeverDestroysTheTarget()
+PASS   : ExportTests::outputNamesAreCleanedAndNeverOverwrite()
+PASS   : ExportTests::statusLabelsAndEstimates()
+PASS   : ExportTests::progressCoalescerKeepsTheNewestValue()
+PASS   : ExportTests::cameraCutContinuityAndWatchdog()
+PASS   : ExportTests::errorsCarryTheOriginalMessages()
+PASS   : ExportTests::requestBuilderFreezesAValidatedSnapshot()
+PASS   : ExportTests::exportsComposedVideoWithMixedAudio()
+PASS   : ExportTests::repeatedExportReusesRenderedFrames()
+PASS   : ExportTests::cutsAndRangesFollowTheOutputClock()
+PASS   : ExportTests::audioOnlyExportWritesAnM4A()
+PASS   : ExportTests::cancellationKeepsTheExistingFile()
+PASS   : ExportTests::exporterPublishesResultsOnTheGuiThread()
+PASS   : ExportTests::multiSegmentCutsTailTrimAndMiddleDeleteExportCleanly()
+PASS   : ExportTests::gpuReadbackNv12MatchesCpuConvertToNv12()
+PASS   : ExportTests::fastCopyAndDirectCopyRawBypassReencoding()
+PASS   : ExportTests::phase11PreparedVideoCacheContract()
+PASS   : ExportTests::phase12SpanSplitAndSegmentCacheReuseContract()
+PASS   : ExportTests::cleanupTestCase()
+Totals: 21 passed, 0 failed, 0 skipped, 0 blacklisted, 25698ms
+
+frame-render-results.txt
+PASS   : FrameRenderTests::initTestCase()
+PASS   : FrameRenderTests::continuousCornerMasksUseTheNinePartAtlas()
+PASS   : FrameRenderTests::screenCardIsRoundedShadowedAndSampledFromItsCrop()
+PASS   : FrameRenderTests::zoomMapsTheSourceOnceIntoTheFinalRectangle()
+PASS   : FrameRenderTests::perspectiveScreenIsProjectedWithItsBorder()
+PASS   : FrameRenderTests::windowChromeDrawsToolbarControlsAndTitle()
+PASS   : FrameRenderTests::deviceChromeKeepsThePixelsInsideTheBezel()
+PASS   : FrameRenderTests::cursorRotatesAnticlockwiseAndClicksSurroundThePointer()
+PASS   : FrameRenderTests::cameraIsMirroredBorderedShadowedAndFaded()
+PASS   : FrameRenderTests::focusAndSpotlightDimOnlyOutsideTheSelection()
+PASS   : FrameRenderTests::mosaicBlurSoftensOnlyItsRegion()
+PASS   : FrameRenderTests::videoMasksCropInsteadOfStretchingTheSource()
+PASS   : FrameRenderTests::explicitSubtitleFontInvalidatesTheRaster()
+PASS   : FrameRenderTests::stickersTurnClockwiseAndHideTheScreen()
+PASS   : FrameRenderTests::backgroundsRenderWithoutAPreparedImage()
+PASS   : FrameRenderTests::framePoolStaysBoundedAcrossFrames()
+PASS   : FrameRenderTests::subtitlesBurnInAndDipToBlackTransitionRenderOnGpu()
+PASS   : FrameRenderTests::motionGraphicsAnimationsRenderOnGpu()
+PASS   : FrameRenderTests::phase9TitleArtworkAndWebView2LruCacheContract()
+PASS   : FrameRenderTests::cleanupTestCase()
+Totals: 20 passed, 0 failed, 0 skipped, 0 blacklisted, 7706ms
+
+interchange-results.txt
+PASS   : ProjectInterchangeTests::initTestCase()
+PASS   : ProjectInterchangeTests::preservesEditsAndSourceOwnership()
+PASS   : ProjectInterchangeTests::olderWindowsDocumentsMigrate()
+PASS   : ProjectInterchangeTests::markersSurviveSplittingAndRepeatedFootage()
+PASS   : ProjectInterchangeTests::followsTheCorrectPointerStream()
+PASS   : ProjectInterchangeTests::keyboardFilesUseOriginalActivityNames()
+PASS   : ProjectInterchangeTests::keyboardTimingSurvivesRateTrimAndPrimaryCuts()
+PASS   : ProjectInterchangeTests::matchesOnlyConfidentScreenCrops()
+PASS   : ProjectInterchangeTests::portableEffectsRespectMacEdits()
+SKIP   : ProjectInterchangeTests::swiftInterchange() Optional external RecorderCore round trip requires DOGSC_SWIFT_TEST_DIR
+PASS   : ProjectInterchangeTests::cleanupTestCase()
+Totals: 10 passed, 0 failed, 1 skipped, 0 blacklisted, 34ms
+
+media-preparation-results.txt
+PASS   : MediaPreparationTests::initTestCase()
+PASS   : MediaPreparationTests::cameraClockRequiresMeasuredTransitionAndRespectsManualSync()
+PASS   : MediaPreparationTests::errorsFollowTheOriginalOrderAndMessages()
+PASS   : MediaPreparationTests::preparesInventoriesPlanAndCroppedCamera()
+PASS   : MediaPreparationTests::editorMediaSessionPreparesRealFiles()
+PASS   : MediaPreparationTests::thumbnailsDecodeRealFramesOffTheUiThread()
+PASS   : MediaPreparationTests::audioSourceSeeksSampleAccurately()
+PASS   : MediaPreparationTests::playbackEngineRunsOnTheMasterClock()
+PASS   : MediaPreparationTests::letterboxCacheSharesWorkAndFollowsFileVersions()
+PASS   : MediaPreparationTests::cleanupTestCase()
+Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 4533ms
+
+media-session-results.txt
+PASS   : MediaSessionTests::initTestCase()
+PASS   : MediaSessionTests::requestIdentityIgnoresCameraClockButNotStructure()
+PASS   : MediaSessionTests::prepareDeduplicatesAndKeepsLastReadyWhileRebuilding()
+PASS   : MediaSessionTests::staleCompletionNeverOverwritesNewerRequest()
+PASS   : MediaSessionTests::failureIsReportedAndRetriedButCancellationEmpties()
+PASS   : MediaSessionTests::cameraTimingRebuildsOnlyTheClock()
+PASS   : MediaSessionTests::compositionSlicesValidateAndMapToFileTime()
+PASS   : MediaSessionTests::audioMixHoldsSegmentVolumesAndOverrides()
+PASS   : MediaSessionTests::cutOnlyRebuildsReuseSourceTracksWithoutReprobing()
+PASS   : MediaSessionTests::cleanupTestCase()
+Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 739ms
+
+opening-results.txt
+PASS   : OpeningTests::initTestCase()
+PASS   : OpeningTests::recoveryUsesActualBytesAndStrictSchemaRatherThanCachedSize()
+PASS   : OpeningTests::openingRelocatesOnlyWithinAllowedDirectoriesAndDoesNotRewriteTheFile()
+PASS   : OpeningTests::cameraProxyIsRevertedOnlyWhenTheUntouchedRecordingExists()
+PASS   : OpeningTests::warningsAreOrderedDeduplicatedAndPointerCorruptionDoesNotHideTheProject()
+PASS   : OpeningTests::cancellationAndLegacyMotionUpgradesPreserveAuthoredValues()
+PASS   : OpeningTests::cleanupTestCase()
+Totals: 7 passed, 0 failed, 0 skipped, 0 blacklisted, 89ms
+
+playback-results.txt
+PASS   : PlaybackControllerTests::initTestCase()
+PASS   : PlaybackControllerTests::clockAndCameraSyncPolicies()
+PASS   : PlaybackControllerTests::installWaitsForExactSeeksAndTheFirstPictures()
+PASS   : PlaybackControllerTests::aReplacementHoldsTheLastGenerationUntilReady()
+PASS   : PlaybackControllerTests::sameGenerationCameraTimingReplacesOnlyTheCamera()
+PASS   : PlaybackControllerTests::playStartsCameraAndMasterOnOneHostEdge()
+PASS   : PlaybackControllerTests::staleSeekCompletionsAreIgnored()
+PASS   : PlaybackControllerTests::scrubbingKeepsOneSeekInFlightAndEndsExactly()
+PASS   : PlaybackControllerTests::hoverPreviewLeavesTheLogicalClockAlone()
+PASS   : PlaybackControllerTests::spaceDuringPreparationIsDeferred()
+PASS   : PlaybackControllerTests::renderTicksDriveTheCameraAndTheTimeline()
+PASS   : PlaybackControllerTests::cameraSyncAuditionReviewsTheInstalledTiming()
+PASS   : PlaybackControllerTests::phase8MonitorSpeedAndLoopPlaybackContract()
+PASS   : PlaybackControllerTests::cleanupTestCase()
+Totals: 14 passed, 0 failed, 0 skipped, 0 blacklisted, 289ms
+
+preferences-results.txt
+PASS   : PreferencesTests::initTestCase()
+PASS   : PreferencesTests::presentationIdentitySurvivesWholeSecondSerializationAndRenames()
+PASS   : PreferencesTests::creationDefaultsPreserveGeometryAndRejectCorruptOrFutureSchemas()
+PASS   : PreferencesTests::committedEditorIntentAndUndoFollowTheAuthorsPreferenceRules()
+PASS   : PreferencesTests::scaleDefaultsAndUserFacingSettingsUseOriginalFallbacks()
+PASS   : PreferencesTests::previewFullResolutionAndDrawableLimitsFollowSourcePolicy()
+PASS   : PreferencesTests::languagePreferenceParsesCodesAndOnlyStoresOverrides()
+PASS   : PreferencesTests::cleanupTestCase()
+Totals: 8 passed, 0 failed, 0 skipped, 0 blacklisted, 21ms
+
+preview-item-results.txt
+PASS   : PreviewItemTests::initTestCase()
+PASS   : PreviewItemTests::composesAndPresentsThroughQtQuick()
+PASS   : PreviewItemTests::playbackPresentsTheEngineAtDisplayCadence()
+PASS   : PreviewItemTests::cleanupTestCase()
+Totals: 4 passed, 0 failed, 0 skipped, 0 blacklisted, 4943ms
+
+preview-surface-results.txt
+PASS   : PreviewSurfaceTests::initTestCase()
+PASS   : PreviewSurfaceTests::animationCadenceAndPrewarmFollowAuthoredIntervals()
+PASS   : PreviewSurfaceTests::trackCacheRebuildsOnlyChangedTracks()
+PASS   : PreviewSurfaceTests::playbackPlanCachePreparesWhileStationary()
+PASS   : PreviewSurfaceTests::presentationPoliciesMatchTheOriginal()
+PASS   : PreviewSurfaceTests::cursorSeparationKeepsTheVisualOrder()
+PASS   : PreviewSurfaceTests::visualSignatureIgnoresProvenanceButNotAnimatedBackgrounds()
+PASS   : PreviewSurfaceTests::pausedFramesSubmitOnceAndCoalesceBehindOneInFlight()
+PASS   : PreviewSurfaceTests::playbackKeepsThreeFramesInFlight()
+PASS   : PreviewSurfaceTests::missingMediaHidesInsteadOfShowingBlack()
+PASS   : PreviewSurfaceTests::separatedCursorTravelsInTheOverlay()
+PASS   : PreviewSurfaceTests::suspensionRetiresAndResumptionReinstalls()
+PASS   : PreviewSurfaceTests::wallpaperVideoLoopsOnTheOutputClock()
+PASS   : PreviewSurfaceTests::phase4OverlayCacheLifecycleAndAnimationReEntryContracts()
+PASS   : PreviewSurfaceTests::cleanupTestCase()
+Totals: 15 passed, 0 failed, 0 skipped, 0 blacklisted, 67ms
+
+recorder-control-results.txt
+PASS   : RecorderControlTests::initTestCase()
+PASS   : RecorderControlTests::configurationPreservesSupportedFrameRatesAndNormalizesUnsupportedOnes()
+PASS   : RecorderControlTests::choosingADisplayConfirmsAndRequestsStart()
+PASS   : RecorderControlTests::callbacksFromAStaleSessionAreIgnored()
+PASS   : RecorderControlTests::cancellingRestoresTheBaselineTarget()
+PASS   : RecorderControlTests::cancellingWithoutBaselineClearsTheTargetAndReportsTheError()
+PASS   : RecorderControlTests::anAreaSelectionStartsRecordingAtOnce()
+PASS   : RecorderControlTests::windowSelectionUsesThePickerLabelAndCanBeUnlocked()
+PASS   : RecorderControlTests::windowListFailureIsReported()
+PASS   : RecorderControlTests::startThatDidNotProceedKeepsTheTarget()
+PASS   : RecorderControlTests::resetInvalidatesTheSessionBeforeClosingPickers()
+PASS   : RecorderControlTests::deviceSettersFollowTheOriginal()
+PASS   : RecorderControlTests::changedIsEmittedOnlyForRealChanges()
+PASS   : RecorderControlTests::startAvailabilityWaitsForTheCamera()
+PASS   : RecorderControlTests::inputDevicesResolveOnlyWithinTheirIdentity()
+PASS   : RecorderControlTests::displayResolutionNeverDegradesARequestedId()
+PASS   : RecorderControlTests::markersIgnoreRepeatsAndNumberSequentially()
+PASS   : RecorderControlTests::deviceGenerationsRejectSupersededWork()
+PASS   : RecorderControlTests::deviceLifecycleRefreshesInABurstAndStopsCleanly()
+PASS   : RecorderControlTests::qualityWarningNeedsABurstOrTwoWindowsAndClearsAfterFive()
+PASS   : RecorderControlTests::automaticTitlesNameTheSource()
+PASS   : RecorderControlTests::islandResizesAroundItsCentreAndStaysOnScreen()
+PASS   : RecorderControlTests::memoStoreClampsSavesAndReturnsAfterSelection()
+PASS   : RecorderControlTests::everyIslandGlyphDrawsInsideTheGrid()
+PASS   : RecorderControlTests::recorderModelDrivesSetupFromPreferencesAndDevices()
+PASS   : RecorderControlTests::setupErrorsBecomeADialogWithTheirRecovery()
+PASS   : RecorderControlTests::selectionCardsSitBelowAboveOrInsideTheTarget()
+PASS   : RecorderControlTests::areaRegionsFollowTheOriginalDragRules()
+PASS   : RecorderControlTests::displaySelectionFramesOneDisplayAndCancelsWhenItsScreenGoes()
+PASS   : RecorderControlTests::permissionPageShowsOnceThenOnlyAsAReview()
+PASS   : RecorderControlTests::smokeRunsLeaveThePermissionPreferencesAlone()
+PASS   : RecorderControlTests::completionMetadataShowsDurationAndSize()
+PASS   : RecorderControlTests::cameraPreviewFramesAreSmallAndChooseAModestFormat()
+PASS   : RecorderControlTests::cameraPreviewConnectsGoesLiveFollowsTheRecorderAndReportsLoss()
+PASS   : RecorderControlTests::windowSelectorHoversLocksAndGuides()
+PASS   : RecorderControlTests::desktopSurfaceMaskRendersAllWallpaperModesAndComputesOccludedMaskRects()
+PASS   : RecorderControlTests::cameraStudioBeautyAndTeleprompterContracts()
+PASS   : RecorderControlTests::phase3BCountdownStorageEstimateAndExportPreferencesContract()
+PASS   : RecorderControlTests::phase4CompactHevcStorageEstimateAndModeReboundContracts()
+PASS   : RecorderControlTests::phase6NewRecordingCursorDefaultsAndInheritanceContracts()
+PASS   : RecorderControlTests::phase7KeyboardHintsPreferenceDefaultOffAndPersistenceContract()
+PASS   : RecorderControlTests::phase8MicNoticeAndTakeReviewPreservationContract()
+PASS   : RecorderControlTests::cleanupTestCase()
+Totals: 43 passed, 0 failed, 0 skipped, 0 blacklisted, 2436ms
+
+recording-results.txt
+PASS   : RecordingTests::initTestCase()
+PASS   : RecordingTests::planRejectsATargetThatDoesNotMatchTheConfiguration()
+PASS   : RecordingTests::planValidatesTargetsAndEnabledInputs()
+PASS   : RecordingTests::materializingDropsSelectedApplicationAudioWithoutAnApplication()
+PASS   : RecordingTests::planFreezesExactInputRequestsAndTheInitialManifest()
+PASS   : RecordingTests::availabilityIsCheckedAgainstLiveCatalogs()
+PASS   : RecordingTests::staleRunIdsCannotMutateANewerRun()
+PASS   : RecordingTests::runSafetyRejectsLateCallbacksFromAnEndedRun()
+PASS   : RecordingTests::deferredStartFailureBlocksCapturing()
+PASS   : RecordingTests::onlyTheLatestSurfaceUpdateApplies()
+PASS   : RecordingTests::captureOutputTerminalFailureKeepsTheFirstStage()
+PASS   : RecordingTests::finalizerFreezesPointerFirstAndCollectsEveryTrackFailure()
+PASS   : RecordingTests::finalizerSharesOneResultPerRunAndRefusesConflicts()
+PASS   : RecordingTests::performanceSummaryKeepsPeaksMinimaAndWorstThermalState()
+PASS   : RecordingTests::recoveryJournalWritesAManifestTheStoreCanRecover()
+PASS   : RecordingTests::captureOutputClosesPausedGapsAndPublishesMarkerOffsets()
+PASS   : RecordingTests::systemAudioDegradesInsteadOfFailingTheVideo()
+PASS   : RecordingTests::writerFailureIsTerminalOnceAndFailsFinish()
+PASS   : RecordingTests::firstFrameWaitAndEmptyFinishReportNoFrames()
+PASS   : RecordingTests::selectionTokensRejectStaleSelectorCallbacks()
+PASS   : RecordingTests::readinessEstimatesOneMinuteAndWarnsHonestly()
+PASS   : RecordingTests::cameraDiagnosticsCountRunsDropsAndFormatChanges()
+PASS   : RecordingTests::cameraOnlyRecordingPlanContracts()
+PASS   : RecordingTests::cleanupTestCase()
+Totals: 24 passed, 0 failed, 0 skipped, 0 blacklisted, 87ms
+
+render-results.txt
+PASS   : RenderTests::initTestCase()
+PASS   : RenderTests::transparentPixelsArePremultipliedBeforeFilteredSampling()
+PASS   : RenderTests::backgroundDotsHaveNoFalseTileSeamsAndOpacityDoesNotFadeTheBase()
+PASS   : RenderTests::backgroundTileCacheIsQuantizedAndBoundedAndAnimationMovesOnlyThePhase()
+PASS   : RenderTests::wallpaperUsesCenteredAspectFillAndBlurKeepsTheCanvasCovered()
+PASS   : RenderTests::srgbTexturesBlendInLinearSpaceAndRetainStraightAlpha()
+PASS   : RenderTests::sourceCropMirroringAndProjectionUseNativePixels()
+PASS   : RenderTests::coverageIsLinearAndBlurStaysOnGpu()
+PASS   : RenderTests::gpuCameraBeautyShaderIdentityMaskAndDarkProtectionContracts()
+PASS   : RenderTests::phase6ScreenOpticsColorGradingAndMotionBlurGpuContracts()
+PASS   : RenderTests::phase16ZeroCopyGpuHandoffDynamicUploadAndDownsampledBlurPerfContract()
+PASS   : RenderTests::cleanupTestCase()
+Totals: 12 passed, 0 failed, 0 skipped, 0 blacklisted, 4458ms
+
+session-results.txt
+PASS   : SessionTests::initTestCase()
+PASS   : SessionTests::openedSnapshotPublishesOneCoherentGenerationAndPreservesNextRecordingCodec()
+PASS   : SessionTests::switchingProjectsFlushesTheCommittedGestureAndStartsANewUndoHistory()
+PASS   : SessionTests::packageMoveReplacesPinnedMediaAndResolversWhileKeepingEditorHistory()
+PASS   : SessionTests::cancellationCannotPublishALateLoaderOverANewerProject()
+PASS   : SessionTests::activeRecordingAndExportStatesRejectProjectReplacement()
+PASS   : SessionTests::identityIsPresentationOnlyAndFileVersionsInvalidateReplacedMedia()
+PASS   : SessionTests::cleanupTestCase()
+Totals: 8 passed, 0 failed, 0 skipped, 0 blacklisted, 421ms
+
+storage-results.txt
+PASS   : StorageTests::initTestCase()
+PASS   : StorageTests::rollingSnapshotSurvivesCorruptPrimaryAndFutureVersionIsNeverRecovered()
+PASS   : StorageTests::externalEditsAreNeverSilentlyReplaced()
+PASS   : StorageTests::migrationBackupPreservesExactOriginalBytesAndFirstBackupWins()
+PASS   : StorageTests::pointerJsonlKeepsModifiersAssetsAndCancellationKeepsPreviousFile()
+PASS   : StorageTests::assetResolutionAndRollbackStayInsideThePackage()
+PASS   : StorageTests::newestRevisionWinsEvenWhenOlderStagingFinishesLast()
+PASS   : StorageTests::invalidatingASessionRejectsInFlightAndLaterSaves()
+PASS   : StorageTests::movingAProjectRejectsTheOldPathAndPreservesMedia()
+PASS   : StorageTests::stagingTimeoutHasATerminalResultAndRemovesTheLateFile()
+PASS   : StorageTests::movingWhileOlderSaveIsStagingDoesNotPublishOrLeaveItsFile()
+PASS   : StorageTests::timedOutStageIsCleanedAfterTheProjectMoves()
+PASS   : StorageTests::cleanupTestCase()
+Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 186ms
+
+thumbnail-results.txt
+PASS   : ThumbnailTests::initTestCase()
+PASS   : ThumbnailTests::permitsServeWaitersInOrderAndDropCancelledOnes()
+PASS   : ThumbnailTests::decoderCachesReusesIdleDecodersAndLimitsActiveWork()
+PASS   : ThumbnailTests::generationsCancelOlderWorkWithoutRewindingTheCache()
+PASS   : ThumbnailTests::timeoutsAndCallerCancellationDiscardTheLease()
+PASS   : ThumbnailTests::sessionThumbnailsFollowTheEditedOutputClock()
+PASS   : ThumbnailTests::filmstripPicturesSurviveRepreparationOfTheSameFile()
+PASS   : ThumbnailTests::filmstripTilesSnapToAStableSourceGrid()
+PASS   : ThumbnailTests::filmstripLoadsPriorityFirstAndRetainsABoundedReservoir()
+PASS   : ThumbnailTests::cleanupTestCase()
+Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 936ms
+
+workspace-results.txt
+PASS   : WorkspaceTests::initTestCase()
+PASS   : WorkspaceTests::autosaveBoundsOneWriterAndOneLatestSnapshotWithoutBlockingTheOwnerThread()
+PASS   : WorkspaceTests::flushBypassesOldWriterAndLateCompletionDoesNotChangeCleanStatus()
+PASS   : WorkspaceTests::failedAutosaveReleasesTheWriterAndALaterEditCanRetry()
+PASS   : WorkspaceTests::sessionSwitchIgnoresOldCompletionAndPreservesTheNewPendingWrite()
+PASS   : WorkspaceTests::closeWaitsForInvalidationAndRefusesEditsBeforeDetaching()
+PASS   : WorkspaceTests::failedCloseRetainsSessionAndAllowsEditingAgain()
+PASS   : WorkspaceTests::movingKeepsTheEpochAndFurtherAutosavesTargetTheNewPackage()
+PASS   : WorkspaceTests::workspaceSchedulesOnlyPublishedDocumentChanges()
+PASS   : WorkspaceTests::cleanupTestCase()
+Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 815ms
+
+R7 压缩包检查
+程序包与源码包均包含 11 组交互音效，未包含本机路径配置和个人录制媒体。解压后与原始程序目录逐一核对。独立程序命令行帮助、启动、载入工程预览均正常退出。
+预览图片 SHA-256  630de3e25b4c708dd87c73b21a7c542f03eb742b9e7114483ff7b0dc79e55c8d
+94b635f4d0249538eb696abfc2718de1d86ef23774eb3560a855502499ac1821  DogSC-Windows-v0.4.3-R7-x64.zip
+51111b32a2ab30267e178e4f7062710d36f13a49f782394f78aa72df9f05bffa  DogSC-Windows-v0.4.3-R7-source.zip
+f9b14c927e43b20396ad550973d43832060c1cabeddd30028a26b32abd3d3c02  DogSC-Win64-R7/dogsc.exe
+de425ba4832ce9e9990998af1fc4a6e14c23acbdae73a613f280f7d1aaf06ba8  DogSC-Win64-R7/dogsc-cli.exe

@@ -463,6 +463,59 @@ class CaptureSinkTests : public QObject {
         for (const auto &microphone : CaptureCatalog::microphones()) QVERIFY(!microphone.id.isEmpty());
     }
     // Opt-in: records the first camera for about a second into a temporary file.
+    void cameraAndMicResumeTogether() {
+        if (!qEnvironmentVariableIsSet("DOGSC_TEST_CAMERA") ||
+            !qEnvironmentVariableIsSet("DOGSC_TEST_MICROPHONE"))
+            QSKIP("Requires both test devices");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto cameras = CaptureCatalog::cameras();
+        QVERIFY(!cameras.isEmpty());
+        const QString video = dir.filePath("camera.mov");
+        const QString audio = dir.filePath("microphone.m4a");
+        std::atomic_int previews{0};
+        WindowsCameraRecorder cam;
+        WindowsMicrophoneRecorder mic;
+        cam.setPreviewSink([&](const QImage &im, QSize size) {
+            if (!im.isNull() && !size.isEmpty()) ++previews;
+        });
+        try {
+            mic.startMonitoring();
+            QTest::qWait(200);
+            const auto level = mic.normalizedInputLevel();
+            QVERIFY(level >= 0. && level <= 1.);
+            mic.stopMonitoring();
+            cam.start(video, cameras.first().id);
+            mic.start(audio);
+            QTest::qWait(700);
+            const auto start = previews.load();
+            QVERIFY(start > 0);
+            for (int i = 0; i < 2; ++i) {
+                cam.pause();
+                mic.pause();
+                QTest::qWait(450);
+                cam.resume();
+                mic.resume();
+                QTest::qWait(700);
+            }
+            mic.stop();
+            cam.stop();
+            QVERIFY(previews.load() > start);
+        } catch (const std::exception &e) {
+            QFAIL(e.what());
+        }
+        const auto duration = [](const QString &file) {
+            return probe(file, {"-show_entries", "format=duration", "-of", "csv=p=0"}).toDouble();
+        };
+        const auto v = duration(video), a = duration(audio);
+        qInfo() << "Camera seconds, microphone seconds, previews" << v << a << previews.load();
+        QVERIFY(a > 1.9 && a < 2.5);
+        QVERIFY(v > 1.9 && v < 2.6);
+        QVERIFY(std::abs(v - a) < .25);
+        QCOMPARE(probe(audio, {"-select_streams","a:0","-show_entries","stream=codec_name","-of","csv=p=0"}), "aac");
+        QCOMPARE(probe(video, {"-select_streams","v:0","-show_entries","stream=codec_name","-of","csv=p=0"}), "h264");
+    }
+
     void cameraRecordsAlignedH264() {
         if (!qEnvironmentVariableIsSet("DOGSC_TEST_CAMERA"))
             QSKIP("set DOGSC_TEST_CAMERA=1 to record the first camera");
@@ -839,6 +892,63 @@ class CaptureSinkTests : public QObject {
             QVERIFY2(c1.red() > 180 && c1.blue() < 80, qPrintable(c1.name()));
             QVERIFY2(c2.blue() > 180 && c2.red() < 80, qPrintable(c2.name()));
         }
+    }
+
+    void phase16VideoReaderHardwareScaleAndSharedGpuHandoffContract() {
+        if (qEnvironmentVariableIsSet("DOGSC_SKIP_CAPTURE_TEST"))
+            QSKIP("No hardware GPU on headless CI; local hardware verification required");
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString outPath = dir.filePath(QStringLiteral("phase16-1280x720.mp4"));
+        QImage greenImg(1280, 720, QImage::Format_RGBA8888);
+        greenImg.fill(QColor(35, 220, 60));
+        std::vector<uchar> greenNv12(1280 * 720 * 3 / 2);
+        convertToNv12(greenImg, {1280, 720}, greenNv12.data());
+        {
+            ExportMediaWriter writer(
+                outPath,
+                ExportVideoFormat{{1280, 720}, 60, 12000000, ExportVideoCodec::h264},
+                std::nullopt);
+            QVERIFY(writer.usesHardwareD3D());
+            const qint64 step = 10000000 / 60;
+            for (int i = 0; i < 30; ++i)
+                writer.appendNv12(greenNv12.data(), i * step, step);
+            writer.finish();
+        }
+
+        VideoReader reader(outPath);
+        reader.setMaxOutputSize(QSize(640, 360));
+        reader.setSharedGpuOutputEnabled(true);
+        const auto shared = reader.frameAt(0.1);
+        QVERIFY(shared.has_value());
+        if (reader.usesHardwareDecode()) {
+            QVERIFY(shared->gpuFrame && shared->gpuFrame->isValid());
+            QVERIFY(shared->image.isNull());
+            QCOMPARE(shared->gpuFrame->size, QSize(640, 360));
+            QVERIFY(shared->gpuFrame->adapterLuid != 0);
+            const auto second = reader.frameAt(.15);
+            const auto third = reader.frameAt(.20);
+            QVERIFY(second && second->gpuFrame && third && third->gpuFrame);
+            const auto busy = reader.frameAt(.25);
+            QVERIFY(busy && !busy->gpuFrame && !busy->image.isNull());
+            shared->gpuFrame->rejectImport();
+            const auto fallback = reader.frameAt(.30);
+            QVERIFY(fallback && !fallback->gpuFrame && !fallback->image.isNull());
+            QCOMPARE(fallback->image.size(), QSize(640, 360));
+        } else {
+            QVERIFY(!shared->image.isNull());
+            QVERIFY(shared->image.width() <= 640 && shared->image.height() <= 360);
+        }
+
+        // Switching back to CPU output mode still honors hardware downscale target size.
+        reader.setSharedGpuOutputEnabled(false);
+        const auto cpuFrame = reader.frameAt(0.2);
+        QVERIFY(cpuFrame.has_value());
+        QVERIFY(!cpuFrame->image.isNull());
+        QCOMPARE(cpuFrame->image.size(), QSize(640, 360));
+        const QColor c = cpuFrame->image.pixelColor(320, 180);
+        QVERIFY2(c.green() > 170 && c.red() < 90 && c.blue() < 110, qPrintable(c.name()));
     }
 };
 QTEST_GUILESS_MAIN(CaptureSinkTests)

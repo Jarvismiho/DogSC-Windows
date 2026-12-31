@@ -130,7 +130,7 @@ MediaFoundationAudioSource::MediaFoundationAudioSource(const QString &path, int 
     d->channels = std::max(channels, 1);
     const auto filename = path.toStdWString();
     check_hresult(MFCreateSourceReaderFromURL(filename.c_str(), nullptr, d->reader.put()));
-    check_hresult(d->reader->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, FALSE));
+    check_hresult(d->reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS), FALSE));
     check_hresult(d->reader->SetStreamSelection(firstAudioStream, TRUE));
     com_ptr<IMFMediaType> type;
     check_hresult(MFCreateMediaType(type.put()));
@@ -187,6 +187,9 @@ void MediaFoundationAudioSource::seek(double fileTime) {
     d->offset = 0;
     d->alignTo = std::llround(safe * d->rate);
     d->decodingFromStart = position.hVal.QuadPart == 0 && d->mediaOffset == 0;
+    // Flush decoder state (including EOF / AAC overlap left by WSOLA lookahead)
+    // before repositioning so post-speedup 1.0x playback starts clean.
+    d->reader->Flush(firstAudioStream);
     // Media Foundation rejects positions past the end; that is simply the end.
     d->ended = FAILED(d->reader->SetCurrentPosition(GUID_NULL, position));
 }
@@ -401,9 +404,12 @@ class VideoStream {
     };
     static constexpr double horizon = 0.18;
     static constexpr size_t queueLimit = 8;
+    static constexpr size_t sharedQueueLimit = 2;
+    static constexpr QSize previewMaxSize{1920, 1080};
 
     bool needsMore() const {
-        return m_playing && !m_exhausted && m_frames.size() < queueLimit &&
+        const size_t limit = m_useSharedGpu ? sharedQueueLimit : queueLimit;
+        return m_playing && !m_exhausted && m_frames.size() < limit &&
                (m_frames.empty() || m_frames.back().outputTime < m_clock() + horizon);
     }
     // Pictures whose successor is already due are never shown; drop them even
@@ -442,6 +448,7 @@ class VideoStream {
         m_activePath = targetPath;
         m_reader = it.value()->reader.get();
         m_transform = it.value()->transform;
+        m_useSharedGpu = m_transform.isIdentity() && m_reader && m_reader->usesHardwareDecode();
     }
     std::optional<DecodedVideoFrame> decodeAt(double fileTime, double tolerance) {
         if (!m_reader)
@@ -450,7 +457,13 @@ class VideoStream {
         return m_reader->frameAt(std::min(std::max(fileTime, 0.0), end), tolerance);
     }
     void push(const DecodedVideoFrame &frame, double outputTime) {
-        PlaybackVideoFrame picture{oriented(frame.image, m_transform), outputTime};
+        PlaybackVideoFrame picture;
+        picture.outputTime = outputTime;
+        if (frame.gpuFrame && frame.gpuFrame->isValid() && m_transform.isIdentity()) {
+            picture.gpuFrame = frame.gpuFrame;
+        } else {
+            picture.image = oriented(frame.image, m_transform);
+        }
         std::lock_guard lock(m_mutex);
         if (!m_seek)
             m_frames.push_back(std::move(picture));
@@ -463,9 +476,14 @@ class VideoStream {
             m_segment = segmentIndex(command.time);
             if (m_segment >= 0)
                 switchReaderForSegment(m_segment);
-            if (const auto fileTime = m_track.sourceTime(command.time); fileTime && m_reader)
-                if (const auto frame = decodeAt(*fileTime, command.tolerance))
+            // The paused-frame consumer expects a real, full-resolution QImage.
+            // A shared texture is only meaningful to the live GPU compositor.
+            if (const auto fileTime = m_track.sourceTime(command.time); fileTime && m_reader) {
+                m_reader->setSharedGpuOutputEnabled(false);
+                m_reader->setMaxOutputSize({});
+                if (const auto frame = decodeAt(*fileTime, command.tolerance); frame && !frame->image.isNull())
                     picture = PlaybackVideoFrame{oriented(frame->image, m_transform), command.time};
+            }
             finished = m_reader != nullptr;
         } catch (const std::exception &error) {
             m_failed(QString::fromUtf8(error.what()));
@@ -495,6 +513,8 @@ class VideoStream {
                 }
             }
             switchReaderForSegment(m_segment);
+            m_reader->setMaxOutputSize(previewMaxSize);
+            m_reader->setSharedGpuOutputEnabled(m_useSharedGpu);
             const auto &segment = segments[m_segment];
             // Freeze-frame segment: emit the exact frozen source frame once and hold until the next segment.
             if (segment.isFreezeFrame || segment.sourceTimeScale <= 1e-6) {
@@ -645,6 +665,7 @@ class VideoStream {
     std::optional<Command> m_seek;
     std::vector<Landed> m_superseded;
     bool m_playing = false, m_stop = false;
+    bool m_useSharedGpu = false;
     std::deque<PlaybackVideoFrame> m_frames;
     // Worker thread only.
     QHash<QString, std::shared_ptr<ReaderEntry>> m_readers;
@@ -672,7 +693,7 @@ class StreamOutput final : public WindowsPlaybackVideoOutput {
     static void poll(std::shared_ptr<VideoStream> stream, double itemTime,
                      std::function<void(std::optional<QImage>)> completion, int attempt) {
         if (const auto picture = stream->frame(itemTime)) {
-            completion(picture->image);
+            completion(picture->image.isNull() ? std::nullopt : std::optional(picture->image));
             return;
         }
         if (attempt >= 26) {

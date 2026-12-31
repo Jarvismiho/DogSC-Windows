@@ -271,22 +271,24 @@ Column {
             width: parent.width - 28
             spacing: 10
             Text {
-                text: qsTr("语音识别与字幕对齐（零臃肿 ASR）")
+                text: qsTr("语音识别与字幕对齐")
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
                 color: theme.ink
             }
             Text {
                 width: parent.width
-                text: qsTr("不内置大型模型权重：优先复用本机已安装的 whisper-cli / faster-whisper，或调用兼容 OpenAI /audio/transcriptions 的 Whisper API，并支持本地 SRT 导入。")
+                text: qsTr("自动模式优先使用本地 Whisper。SenseVoice 使用 Hugging Face 公开服务，仅支持 1 至 30 秒测试音频，服务方可能保存音频。个人素材请使用本地识别。")
                 font.pixelSize: 11
                 color: theme.muted
                 wrapMode: Text.WordWrap
             }
-            Row {
+            Flow {
+                width: parent.width
                 spacing: 6
                 Repeater {
                     model: [
+                        { id: "senseVoice", label: qsTr("SenseVoice 在线") },
                         { id: "auto", label: qsTr("自动检测") },
                         { id: "whisperApi", label: qsTr("Whisper API") },
                         { id: "whisperCli", label: qsTr("本地 Whisper CLI") }
@@ -321,11 +323,78 @@ Column {
                     }
                 }
             }
+            Column {
+                width: parent.width; spacing: 4
+                Text { text: qsTr("语音服务密钥（同一服务可留空沿用聊天密钥）"); font.pixelSize: 11; color: theme.muted }
+                Rectangle {
+                    width: parent.width; height: 32; radius: 8
+                    color: theme.thumb
+                    border.width: 1
+                    border.color: asrApiKeyInput.activeFocus ? theme.platinumAccent : Qt.alpha(theme.chrome, 0.14)
+                    TextInput {
+                        id: asrApiKeyInput
+                        objectName: "settings.ai.asr-api-key"
+                        anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                        verticalAlignment: TextInput.AlignVCenter
+                        echoMode: TextInput.Password
+                        text: settings.asrApiKey
+                        onTextChanged: if (activeFocus && text !== settings.asrApiKey) settings.asrApiKey = text
+                        font.family: "Consolas"; font.pixelSize: 12
+                        color: theme.ink
+                        selectByMouse: true
+                        clip: true
+                    }
+                }
+            }
+            Column {
+                width: parent.width; spacing: 4
+                Text { text: qsTr("离线模型名称或文件路径（留空优先使用已下载的 base 模型）"); font.pixelSize: 11; color: theme.muted }
+                Rectangle {
+                    width: parent.width; height: 32; radius: 8
+                    color: theme.thumb
+                    border.width: 1
+                    border.color: localSpeechModelInput.activeFocus ? theme.platinumAccent : Qt.alpha(theme.chrome, 0.14)
+                    TextInput {
+                        id: localSpeechModelInput
+                        objectName: "settings.ai.local-model"
+                        anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                        verticalAlignment: TextInput.AlignVCenter
+                        text: settings.localSpeechModel
+                        onTextChanged: if (activeFocus && text !== settings.localSpeechModel) settings.localSpeechModel = text
+                        font.family: "Consolas"; font.pixelSize: 12
+                        color: theme.ink
+                        selectByMouse: true
+                        clip: true
+                    }
+                }
+            }
+            Column {
+                width: parent.width; spacing: 4
+                Text { text: qsTr("本地 Whisper 术语提示（可选，用顿号分隔人名、产品名和专业词）"); font.pixelSize: 11; color: theme.muted }
+                Rectangle {
+                    width: parent.width; height: 32; radius: 8
+                    color: theme.thumb
+                    border.width: 1
+                    border.color: speechTermsInput.activeFocus ? theme.platinumAccent : Qt.alpha(theme.chrome, 0.14)
+                    TextInput {
+                        id: speechTermsInput
+                        objectName: "settings.ai.speech-terms"
+                        anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                        verticalAlignment: TextInput.AlignVCenter
+                        text: settings.speechTerms
+                        onTextChanged: if (activeFocus && text !== settings.speechTerms) settings.speechTerms = text
+                        font.family: "Consolas"; font.pixelSize: 12
+                        color: theme.ink
+                        selectByMouse: true
+                        clip: true
+                    }
+                }
+            }
             Row {
                 width: parent.width; spacing: 10
                 Column {
                     width: (parent.width - 10) * 0.42; spacing: 4
-                    Text { text: qsTr("ASR 模型名"); font.pixelSize: 11; color: theme.muted }
+                    Text { text: qsTr("在线语音模型名"); font.pixelSize: 11; color: theme.muted }
                     Rectangle {
                         width: parent.width; height: 32; radius: 8
                         color: theme.thumb

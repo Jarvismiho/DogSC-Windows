@@ -1,6 +1,6 @@
 # DogSC for Windows
 
-> 本地社区移植测试版 0.4.3 R4。基于 document97 的 Windows v0.4.0，对照神烦老狗的 macOS v0.4.3。打包源码附带《使用说明》《验收记录》和 tools/interop 下的双向工程读写测试。下文保留原 Windows 移植版的开发与安装资料。公开发布页上的下载和更新不代表本地 R4。
+> 本地社区移植测试版 0.4.3 R7。R7 更新 Codex 对话，新增手动选择的 [SenseVoice 在线短音频字幕](https://huggingface.co/spaces/FunAudioLLM/SenseVoice)（1 至 30 秒）。仅在确认后向公开服务提交剪辑后的混合音频，服务方可能保存输入。个人素材请使用离线 Whisper。R6 以 R5 为基础，增加原版交互音效、离线模型选项与语音服务分开配置。R5 以 R4 为基础，合入 [document97 Windows v0.4.3](https://github.com/document97/DogSC-Windows/releases/tag/v0.4.3)（2f31afd）的部分改动，继续对照[神烦老狗的 macOS v0.4.3](https://github.com/laogou717/dogsc/releases/tag/v0.4.3)（f57b469）。R4 基于 document97 的 Windows v0.4.0（083cbea）。打包源码附《使用说明》《验收记录》和 tools/interop 下的双向工程读写测试。下文保留原 Windows 移植版的开发与安装资料。内置更新检查指向 document97 的发布页，不能用来升级本地 R7。
 
 [DogSC](https://github.com/laogou717/dogsc) 的 **Windows x64 / C++20 / Qt 6 Quick / Direct3D 11** 移植版本。我有空或 issues、pull requests 中有合适内容时我会及时更新、同步上游作者仓库。如果文档有过时内容或疏漏请提醒我改正谢谢。图标未复用目前希望与原作者取得联系。
 

@@ -981,7 +981,7 @@ class ExportTests : public QObject {
         const int w = 64, h = 36;
         const int nv12Size = w * h * 3 / 2;
         QVector<QByteArray> dummySpan0(spans20[0].frameCount, QByteArray(nv12Size, char(0x40)));
-        QVector<QByteArray> dummySpan1(spans20[1].frameCount, QByteArray(nv12Size, char(0x80)));
+        QVector<QByteArray> dummySpan1(spans20[1].frameCount, QByteArray(nv12Size, '\x80'));
         QVERIFY(cache.storeSpanFrames(fpA0, w, h, 30, dummySpan0, 64 * 1024 * 1024));
         QVERIFY(cache.storeSpanFrames(fpA1, w, h, 30, dummySpan1, 64 * 1024 * 1024));
         QCOMPARE(cache.entryCount(), 2);

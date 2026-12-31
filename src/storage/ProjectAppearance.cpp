@@ -107,6 +107,16 @@ QJsonObject prepare(QJsonObject document, const RecordingSession &session) {
         if (lane.name == "animationClips" && !clips.isEmpty())
             timeline.insert(lane.name, clips);
     }
+    // Swift 0.4.3 stores the name and range but has no marker status field.
+    QJsonObject markerStates;
+    for (const auto &value : document.value("recordingMarkers").toArray()) {
+        const auto marker = value.toObject();
+        const auto kind = marker.value("kind").toString();
+        if (kind == "note" || kind == "done")
+            markerStates.insert(marker.value("id").toString().toUpper(), kind);
+    }
+    if (!markerStates.isEmpty())
+        styles.insert("markerStates", markerStates);
     const auto subtitle = timeline.value("subtitleStyle").toObject();
     QJsonObject global;
     for (const auto &field : subtitleFields)
@@ -176,6 +186,20 @@ QJsonObject restore(QJsonObject document, const RecordingSession &session) {
             clips[i] = clip;
         }
         timeline.insert(lane.name, clips);
+    }
+    const auto markerStates = styles.value("markerStates").toObject();
+    if (!markerStates.isEmpty()) {
+        auto markers = document.value("recordingMarkers").toArray();
+        for (qsizetype i = 0; i < markers.size(); ++i) {
+            auto marker = markers.at(i).toObject();
+            const auto id = marker.value("id").toString().toUpper();
+            if (!marker.contains("kind") && !marker.contains("noteState") &&
+                !marker.contains("status") && markerStates.contains(id)) {
+                marker["kind"] = markerStates.value(id);
+                markers[i] = marker;
+            }
+        }
+        document.insert("recordingMarkers", markers);
     }
     auto subtitle = timeline.value("subtitleStyle").toObject();
     const auto global = styles.value("subtitleStyle").toObject();

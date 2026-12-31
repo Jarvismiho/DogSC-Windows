@@ -3,6 +3,7 @@
 #include "InteractionSound.h"
 #include "InteractionFeedback.h"
 #include <QMap>
+#include <QSettings>
 #include "RecorderProject.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -258,12 +259,16 @@ InteractionSoundBank::takesForKey(const QString &voiceKey) {
     else if (voiceKey == QLatin1String("motion.bass.release"))
         loaded = loadPcmBank(QStringLiteral("Interaction/BassReturn.pcm"), 15684, 1, false, 6688);
     else if (voiceKey == QLatin1String("motion.original.push"))
-        loaded.push_back(synthesizeOriginalMotionTake(true));
+        loaded = loadPcmBank(QStringLiteral("Interaction/PushSoft.pcm"), 14544, 1, false, 5880);
     else if (voiceKey == QLatin1String("motion.original.release"))
-        loaded.push_back(synthesizeOriginalMotionTake(false));
+        loaded = loadPcmBank(QStringLiteral("Interaction/SlideSoft.pcm"), 9360, 1, false, 2880);
     else
         return empty;
 
+    // Original Mac MotionSoundPalette soft push / slide, rendered at 24 kHz.
+    // Only use the legacy synthesizer when the PCM resources are missing.
+    if (loaded.isEmpty() && voiceKey.startsWith("motion.original."))
+        loaded.push_back(synthesizeOriginalMotionTake(voiceKey.endsWith(".push")));
     if (loaded.isEmpty())
         loaded = synthesizeFeedback(voiceKey);
     return cache.insert(voiceKey, std::move(loaded)).value();
@@ -452,7 +457,9 @@ void InteractionSoundBank::mixIntoBuffer(float *interleaved, int frames, int out
 }
 
 QVector<BuiltInSoundtrackCue> InteractionSoundBank::builtInSoundtrackCues() {
-    const QString root = soundtrackDirectory();
+    const QSettings local(QCoreApplication::applicationDirPath() + "/dogsc-local.ini", QSettings::IniFormat);
+    const QString external = local.value("media/soundtrack").toString();
+    const QString root = external.isEmpty() ? soundtrackDirectory() : external;
     auto makeCue = [&](const QString &id, const QString &title, const QString &fileName,
                        bool isMusic) {
         BuiltInSoundtrackCue c;

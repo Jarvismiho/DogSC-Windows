@@ -24,6 +24,9 @@ struct MediaFileProbe {
 namespace MediaAnalyzer {
 MediaFileProbe probe(const QString &path);
 MediaAssetInventory inspect(const QString &path);
+// Optional camera correction. Only consider a clock change confirmed by timestamps.
+std::optional<double> cameraClockTransition(const QString &path, MediaTimeRange range,
+                                             double stop, const std::function<bool()> &cancelled);
 // Normalized peaks from the actual PCM stream, bucketed by presentation time.
 // Silence stays zero. Throws MediaAnalysisError or MediaAnalysisCancelled.
 QVector<double> waveform(const QString &path, qsizetype sampleCount = 160,

@@ -6,6 +6,7 @@
 #include "EditorWindowController.h"
 #include "core/ExportPolicy.h"
 #include "export/PreparedVideoCache.h"
+#include "render/WebView2HtmlRenderer.h"
 #include <QDesktopServices>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -102,6 +103,8 @@ EditorExportController::EditorExportController(EditorWindowController *owner,
     });
     if (m_preferences) {
         connect(m_preferences, &AppPreferences::changed, this, [this](const QString &key) {
+            if (key.startsWith("export.cache."))
+                configureMotionCache();
             if (key == QLatin1String("export.default-video-codec") ||
                 key == QLatin1String("export.default-quality"))
                 emit stateChanged();
@@ -124,12 +127,20 @@ EditorExportController::~EditorExportController() {
     unbind();
 }
 
+void EditorExportController::configureMotionCache() {
+    const auto enabled = m_preferences && m_preferences->exportCacheEnabled() && !m_packagePath.isEmpty();
+    WebView2HtmlRenderer::shared().setDiskCache(
+        PreparedVideoCache::defaultCacheDirectory(), PreparedVideoCache::projectPrefix(m_packagePath),
+        enabled ? qint64(m_preferences->exportCacheLimitMB()) * 1024 * 1024 / 4 : 0);
+}
+
 void EditorExportController::bind(EditorStore *store, EditorMediaSession *media,
                                   QString packagePath) {
     unbind();
     m_store = store;
     m_media = media;
     m_packagePath = std::move(packagePath);
+    configureMotionCache();
     m_open = false;
     m_customBaseName.reset();
     m_outputNameError.clear();
@@ -175,6 +186,7 @@ void EditorExportController::unbind() {
     m_store = nullptr;
     m_media = nullptr;
     m_packagePath.clear();
+    configureMotionCache();
     m_open = false;
     emit stateChanged();
 }

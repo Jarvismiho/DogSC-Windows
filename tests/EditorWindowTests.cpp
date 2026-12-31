@@ -34,6 +34,8 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTcpSocket>
+#include <QTcpServer>
+#include "app/ServiceEndpoint.h"
 #include <QTemporaryDir>
 #include <QThreadPool>
 #include <QtTest>
@@ -133,6 +135,192 @@ QString createTestProjectPackage(const QString &parentDir, const QString &title,
 class EditorWindowTests : public QObject {
     Q_OBJECT
   private slots:
+    void localAndRemoteSpeechContracts() {
+        QTemporaryDir dir;
+        QSettings settings(dir.filePath("prefs.ini"), QSettings::IniFormat);
+        AppPreferences prefs(&settings);
+        prefs.setAiApiBaseUrl("https://chat.invalid/v1");
+        prefs.setAiApiKey("dummy-chat");
+        prefs.setAsrApiUrl("https://other.invalid/v1");
+        prefs.setAsrBackend("whisperApi");
+        QVERIFY(prefs.transcriptionKey().isEmpty());
+        QCOMPARE(WindowsSpeechTranscriber::probeAvailability(&prefs).effectiveBackend, "acousticOnly");
+        prefs.setAsrApiKey("dummy-speech");
+        QCOMPARE(prefs.transcriptionKey(), "dummy-speech");
+        QCOMPARE(WindowsSpeechTranscriber::probeAvailability(&prefs).effectiveBackend, "whisperApi");
+        prefs.setAsrApiKey({});
+        prefs.setAsrApiUrl("https://chat.invalid/v1/audio/transcriptions");
+        QCOMPARE(prefs.transcriptionKey(), "dummy-chat");
+        QCOMPARE(serviceEndpoint("https://chat.invalid/v1/chat/completions/?v=1", "/audio/transcriptions"),
+                 QUrl("https://chat.invalid/v1/audio/transcriptions?v=1"));
+        QVERIFY(serviceEndpoint("http://other.invalid/v1", "/chat/completions").isEmpty());
+        const QString path = qEnvironmentVariable("DOGSC_SPEECH_FIXTURE");
+        if (path.isEmpty())
+            return;
+        QString error;
+        const auto cues = WindowsSpeechTranscriber::transcribeWithWhisperCli(
+            path, {}, {}, "zh", &error, 180000, qEnvironmentVariable("DOGSC_TEST_TERMS"));
+        QVERIFY2(!cues.isEmpty(), qPrintable(error));
+        QString text;
+        for (const auto &cue : cues) {
+            QVERIFY(cue.timing.duration > 0);
+            text += cue.text;
+        }
+        qInfo() << "Recognized speech" << text << cues.size();
+        for (const auto &word : qEnvironmentVariable("DOGSC_EXPECT_WORDS").split(',', Qt::SkipEmptyParts))
+            QVERIFY2(text.contains(word), qPrintable(word));
+    }
+
+    void speechProjectRoundTrip() {
+        const QString pkg = qEnvironmentVariable("DOGSC_SYNTHETIC_SPEECH_PROJECT");
+        if (pkg.isEmpty())
+            QSKIP("Run with a synthetic speech project");
+        QCOMPARE(QFileInfo(pkg).fileName(), "synthetic.dogscproject");
+        QTemporaryDir dir;
+        QSettings settings(dir.filePath("prefs.ini"), QSettings::IniFormat);
+        AppPreferences prefs(&settings);
+        const bool online = qEnvironmentVariableIsSet("DOGSC_LIVE_SENSEVOICE");
+        prefs.setAsrBackend(online ? "senseVoice" : "whisperCli");
+        prefs.setAgentBridgeEnabled(false);
+        EditorWindowController editor(&prefs, dir.path());
+        editor.openProject(pkg);
+        QTRY_VERIFY_WITH_TIMEOUT(editor.canPlay(), 30000);
+        auto *ai = editor.aiAssistant();
+        QVERIFY(editor.editorStore()->project().timeline.subtitleCues.isEmpty());
+        ai->transcribeProjectSpeech();
+        QTRY_VERIFY_WITH_TIMEOUT(!ai->transcribingSpeech(), 180000);
+        const auto cues = editor.editorStore()->project().timeline.subtitleCues;
+        QVERIFY2(!cues.isEmpty(), qPrintable(ai->speechReviewSummary()));
+        QString text;
+        for (const auto &cue : cues)
+            text += cue.text;
+        qInfo() << (online ? "SenseVoice online" : "Whisper offline") << "timeline captions" << text;
+        for (const auto &cue : cues) {
+            qInfo() << "Cue start / duration" << cue.timing.startTime << cue.timing.duration;
+            QVERIFY(cue.timing.duration > 0);
+        }
+        QVERIFY(text.contains("今天"));
+        QVERIFY(text.contains(online ? "字幕" : "保存"));
+        if (online) {
+            QVERIFY(!text.contains("[Speaker"));
+            QVERIFY(text.contains("语音识别"));
+            QVERIFY(text.contains("视频编辑器"));
+        }
+        ai->undoLastAiEdit();
+        QVERIFY(editor.editorStore()->project().timeline.subtitleCues.isEmpty());
+    }
+
+    void liveCodexConversation() {
+        if (!qEnvironmentVariableIsSet("DOGSC_LIVE_CODEX"))
+            QSKIP("Opt-in: real Codex requests using a disposable empty project");
+        QTemporaryDir dir;
+        QSettings settings(dir.filePath("prefs.ini"), QSettings::IniFormat);
+        AppPreferences prefs(&settings);
+        prefs.setAgentBridgeEnabled(false);
+        prefs.setAiProvider("codex");
+        EditorWindowController editor(&prefs, dir.filePath("work"));
+        editor.aiAssistant()->bridge()->setDiscoveryFileOverride(dir.filePath("test-bridge.json"));
+        prefs.setAgentBridgeEnabled(true);
+        const auto saved = dir.filePath("saved");
+        QDir().mkpath(saved);
+        editor.openProject(createTestProjectPackage(saved, "chat", false));
+        QTRY_VERIFY_WITH_TIMEOUT(editor.isOpen(), 10000);
+        auto *ai = editor.aiAssistant();
+        QVERIFY(ai->bridge()->isRunning());
+        QVERIFY(ai->codexAvailable());
+        QCOMPARE(ai->provider(), "codex");
+        const auto code = QUuid::createUuid().toString(QUuid::Id128).left(8);
+        ai->sendPrompt(QStringLiteral("仅回答文字，不调用工具。30 帧每秒的视频，3 秒共有多少帧？只回复数字加上横杠和校验码 %1。").arg(code));
+        QTRY_VERIFY_WITH_TIMEOUT(!ai->isBusy(), 110000);
+        auto last = [ai] { return ai->messages().last().toMap()["text"].toString().trimmed(); };
+        qInfo() << "Codex first response" << last().left(90);
+        QCOMPARE(last(), "90-" + code);
+        ai->sendPrompt(QStringLiteral("沿用上条消息的帧率，改成 5 秒。仅回复数字加横杠和原来的校验码，不调用工具。"));
+        QTRY_VERIFY_WITH_TIMEOUT(!ai->isBusy(), 110000);
+        qInfo() << "Codex follow-up" << last().left(90);
+        QCOMPARE(last(), "150-" + code);
+    }
+
+    void compatibleServiceContracts() {
+        QTemporaryDir root;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QString base = QString("http://127.0.0.1:%1/v1").arg(server.serverPort());
+        QByteArray body, responseType, received;
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            auto *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket, request = QByteArray()]() mutable {
+                request += socket->readAll();
+                const auto header = request.indexOf("\r\n\r\n");
+                if (header < 0)
+                    return;
+                const auto n = QRegularExpression("(?i)content-length: *(\\d+)")
+                                   .match(QString::fromLatin1(request.left(header))).captured(1).toInt();
+                if (request.size() < header + 4 + n)
+                    return;
+                received = request;
+                if (body.isEmpty())
+                    return;
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: " + responseType +
+                              "\r\nConnection: close\r\nContent-Length: " + QByteArray::number(body.size()) +
+                              "\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        });
+        QFile fixture(root.filePath("fake.m4a"));
+        QVERIFY(fixture.open(QIODevice::WriteOnly));
+        fixture.write("test-only");
+        fixture.close();
+        QString error;
+        const auto transcribe = [&] {
+            return WindowsSpeechTranscriber::transcribeWithWhisperApi(
+                fixture.fileName(), base + "/audio/transcriptions/", "test-speech", "whisper-1", "zh", &error, 5000);
+        };
+        responseType = "application/json";
+        body = R"({"segments":[{"start":0.25,"end":1.75,"text":"测试字幕"}]})";
+        auto cues = transcribe();
+        QCOMPARE(cues.size(), 1);
+        QCOMPARE(cues[0].timing.duration, 1.5);
+        QCOMPARE(cues[0].text, QStringLiteral("测试字幕"));
+        QVERIFY(received.startsWith("POST /v1/audio/transcriptions "));
+        QVERIFY(received.contains("Bearer test-speech") && received.contains("test-only"));
+        responseType = "text/plain";
+        body = "1\n00:00:00,300 --> 00:00:01,500\nHello\n";
+        QCOMPARE(transcribe().size(), 1);
+        body = "{}";
+        QVERIFY(transcribe().isEmpty());
+        QVERIFY(!error.isEmpty());
+
+        QSettings settings(root.filePath("test.ini"), QSettings::IniFormat);
+        AppPreferences prefs(&settings);
+        prefs.setAgentBridgeEnabled(false);
+        prefs.setAiApiKey("test-chat");
+        prefs.setAiApiBaseUrl(base + "/chat/completions/");
+        const auto saved = root.filePath("saved");
+        QDir().mkpath(saved);
+        EditorWindowController editor(&prefs, root.filePath("work"));
+        editor.openProject(createTestProjectPackage(saved, "test", false));
+        QTRY_VERIFY(editor.isOpen());
+        auto *ai = editor.aiAssistant();
+        responseType = "text/event-stream";
+        body = "data: {\"choices\":[{\"delta\":{\"content\":\"测试成功\"}}]}";
+        ai->sendPrompt("测试");
+        QTRY_VERIFY_WITH_TIMEOUT(!ai->isBusy(), 6000);
+        QVERIFY(received.startsWith("POST /v1/chat/completions "));
+        QVERIFY(received.contains("Bearer test-chat"));
+        QCOMPARE(ai->messages().last().toMap()["text"].toString(), QStringLiteral("测试成功"));
+        responseType = "application/json";
+        body = R"({"choices":[{"message":{"content":"OK"}}]})";
+        ai->sendPrompt("test");
+        QTRY_VERIFY_WITH_TIMEOUT(!ai->isBusy(), 6000);
+        QCOMPARE(ai->messages().last().toMap()["text"].toString(), "OK");
+        body.clear();
+        ai->sendPrompt("cancel");
+        QVERIFY(ai->isBusy());
+        ai->cancelRequest();
+        QVERIFY(!ai->isBusy());
+    }
+
     void cacheOwnership() {
         const auto keep = PreparedVideoCache::projectPrefix("a.dogscproject");
         const auto other = PreparedVideoCache::projectPrefix("b.dogscproject");
@@ -545,6 +733,17 @@ class EditorWindowTests : public QObject {
         QVERIFY(win->findChild<QObject *>(QStringLiteral("editor.export")) != nullptr);
         QVERIFY(win->findChild<QObject *>(QStringLiteral("editor.crop.begin")) != nullptr);
         QVERIFY(win->findChild<QObject *>(QStringLiteral("editor.transport.play")) != nullptr);
+        auto *markerMenu = win->findChild<QObject *>("editor.timeline.markerMenu");
+        QVERIFY(markerMenu);
+        QVERIFY(markerMenu->property("count").toInt() >= 6);
+        win->show();
+        QVERIFY(QMetaObject::invokeMethod(markerMenu, "open"));
+        QTRY_VERIFY(markerMenu->property("opened").toBool());
+        QTRY_VERIFY(markerMenu->property("height").toDouble() > 60);
+        QVERIFY(markerMenu->property("height").toDouble() <= win->height());
+        QVERIFY(QMetaObject::invokeMethod(markerMenu, "close"));
+        QTRY_VERIFY(!markerMenu->property("visible").toBool());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QVERIFY(win->findChild<QObject *>(QStringLiteral("editor.timeline.split")) != nullptr);
         QVERIFY(win->findChild<QObject *>(QStringLiteral("editor.timeline.snap")) != nullptr);
         QVERIFY(win->findChild<QObject *>(QStringLiteral("editor.scene.presets")) != nullptr);
@@ -674,6 +873,17 @@ class EditorWindowTests : public QObject {
         QCOMPARE(tl->recordingMarkers().size(), 1);
         QCOMPARE(tl->recordingMarkers().first().toMap()["outputTime"].toDouble(), 1.25);
         QCOMPARE(tl->recordingMarkers().first().toMap()["endTime"].toDouble(), 4.5);
+        QVERIFY(tl->resizeMarker(marker, 1.0, 5.0));
+        QCOMPARE(tl->recordingMarkers().first().toMap()["endTime"].toDouble(), 5.);
+        QVERIFY(!tl->resizeMarker(marker, 5., 4.));
+        editor.undo();
+        QCOMPARE(tl->recordingMarkers().first().toMap()["endTime"].toDouble(), 4.5);
+        tl->setMarkerKind(marker, "note");
+        QCOMPARE(tl->recordingMarkers().first().toMap()["kind"].toString(), "note");
+        tl->setMarkerKind(marker, "done");
+        QCOMPARE(tl->recordingMarkers().first().toMap()["kind"].toString(), "done");
+        editor.undo();
+        QCOMPARE(tl->recordingMarkers().first().toMap()["kind"].toString(), "note");
         tl->renameMarker(marker, "Review");
         QCOMPARE(tl->recordingMarkers().first().toMap()["label"].toString(), QString("Review"));
         tl->clearMarkers();

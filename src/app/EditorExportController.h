@@ -184,6 +184,7 @@ class EditorExportController : public QObject {
     void stateChanged();
 
   private:
+    void configureMotionCache();
     QString projectDisplayName() const;
     QString suggestedProjectName() const;
     ExportVideoCodec defaultVideoCodec() const;

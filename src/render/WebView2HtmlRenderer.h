@@ -54,6 +54,9 @@ class WebView2HtmlRenderer {
                   double progress, double duration, int timeoutMs = 4500);
 
     QImage getCachedFrame(const QString &key);
+    // A live preview may briefly reuse a prior frame. Export never uses this lookup.
+    QImage recentPreview(const QString &frameKey, double localTime);
+    void setDiskCache(const QString &root, const QString &projectPrefix, qint64 limitBytes);
     void putCachedFrame(const QString &key, const QImage &image);
     void clearCache();
     void setMaxCacheBytes(size_t maxBytes);

@@ -1353,6 +1353,7 @@ QVariantList EditorTimelineController::recordingMarkers() const {
             result.push_back(QVariantMap{
                 {"id", m.id}, {"number", m.number}, {"outputTime", out},
                 {"endTime", std::min(map->duration(), out + m.duration)}, {"name", m.label},
+                {"kind", m.resolvedKind()}, {"duration", m.duration},
                 {"label", m.label.isEmpty() ? QStringLiteral("标记 %1").arg(m.number) : m.label},
                 {"timestamp", EditorTransportFormat::timestamp(out)}
             });
@@ -2746,6 +2747,8 @@ QVector<double> EditorTimelineController::magneticTargets(const QString &exclude
     pts.push_back(dur);
     for (const auto &item : recordingMarkers()) {
         const auto marker = item.toMap();
+        if (marker.value("id").toString() == excludedId)
+            continue;
         pts.push_back(marker.value("outputTime").toDouble());
         pts.push_back(marker.value("endTime").toDouble());
     }
@@ -3878,6 +3881,64 @@ void EditorTimelineController::renameMarker(const QString &id, const QString &na
         m_store->perform(*cmd, QStringLiteral("重命名标记"));
 }
 
+double EditorTimelineController::snapMarkerEdge(const QString &id, double time, double tolerance) const {
+    if (!snappingEnabled() || tolerance <= 0)
+        return time;
+    double result = time;
+    for (const auto point : magneticTargets(id)) {
+        const auto delta = std::abs(point - time);
+        if (delta < tolerance) {
+            result = point;
+            tolerance = delta;
+        }
+    }
+    return result;
+}
+
+static bool locateMarker(RecordingMarker &marker, const TimelineMap &map, double start, double end) {
+    if (!std::isfinite(start) || !std::isfinite(end) || end < start)
+        return false;
+    start = std::clamp(start, 0., map.duration());
+    const auto seg = map.segmentAt(start);
+    if (!seg)
+        return false;
+    marker.sourceTime = seg->sourceStart + (seg->isFreezeFrame ? 0. : (start - seg->outputStart) * seg->playbackRate);
+    marker.insertedSourceId = seg->isExternalMedia() ? seg->markerOriginId() : QString{};
+    marker.sourceId = seg->isExternalMedia() ? QString{} : seg->resolvedSourceId();
+    marker.duration = std::clamp(end, start, map.duration()) - start;
+    return true;
+}
+
+bool EditorTimelineController::resizeMarker(const QString &id, double start, double end) {
+    const auto map = currentTimelineMap();
+    if (!map || !m_store || end <= start)
+        return false;
+    auto next = m_store->project();
+    for (auto &marker : next.recordingMarkers) {
+        if (marker.id != id)
+            continue;
+        if (!locateMarker(marker, *map, start, end))
+            return false;
+        if (auto cmd = ProjectCommand::replacing(m_store->project(), next)) {
+            m_store->perform(*cmd, QStringLiteral("调整标记范围"));
+            return true;
+        }
+        break;
+    }
+    return false;
+}
+
+void EditorTimelineController::setMarkerKind(const QString &id, const QString &kind) {
+    if (!m_store || (kind != "point" && kind != "note" && kind != "done"))
+        return;
+    auto next = m_store->project();
+    for (auto &marker : next.recordingMarkers)
+        if (marker.id == id)
+            marker.kind = kind == "point" ? QString{} : kind;
+    if (auto cmd = ProjectCommand::replacing(m_store->project(), next))
+        m_store->perform(*cmd, QStringLiteral("更改标记状态"));
+}
+
 void EditorTimelineController::clearMarkers() {
     if (!m_store) return;
     auto next = m_store->project();
@@ -3890,20 +3951,14 @@ QString EditorTimelineController::addMarker(double start, double end, const QStr
     if (!m_store || !std::isfinite(start) || !std::isfinite(end)) return {};
     const auto map = currentTimelineMap();
     if (!map) return {};
-    const double playhead = std::clamp(std::min(start, end), 0.0, map->duration());
-    const auto seg = map->segmentAt(playhead);
-    if (!seg) return {};
-    const double srcTime = seg->sourceStart + (playhead - seg->outputStart) * seg->playbackRate;
+    RecordingMarker marker;
+    if (!locateMarker(marker, *map, std::min(start, end), std::max(start, end)))
+        return {};
     RecorderProject next = m_store->project();
     qint64 maxNum = 0;
     for (const auto &m : next.recordingMarkers)
         maxNum = std::max(maxNum, m.number);
-    RecordingMarker marker;
-    marker.sourceTime = srcTime;
     marker.number = maxNum + 1;
-    if (seg->isExternalMedia()) marker.insertedSourceId = seg->markerOriginId();
-    else marker.sourceId = seg->resolvedSourceId();
-    marker.duration = std::clamp(std::max(start, end), playhead, map->duration()) - playhead;
     marker.label = label.trimmed();
     next.recordingMarkers.push_back(marker);
     try {

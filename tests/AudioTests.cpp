@@ -352,6 +352,29 @@ class AudioTests : public QObject {
         QVERIFY(std::abs(buf[64] - 0.20f) < 1e-2f);
     }
 
+    void originalFoleyBanksMatchMacTiming() {
+        if (InteractionSoundBank::soundtrackDirectory().isEmpty())
+            QSKIP("No installed interaction samples");
+        struct Voice { const char *id; int frames; int count; int lead = -1; };
+        const Voice voices[] = {
+            {"typing.felt",4392,8}, {"typing.walnut",4800,4}, {"typing.laptop",3816,3},
+            {"typing.typewriter",4728,3}, {"click.quiet",3192,2}, {"click.crisp",2736,2},
+            {"click.trackpad",3600,2}, {"motion.bass.push",21502,1,12363},
+            {"motion.bass.release",15684,1,6688}, {"motion.original.push",14544,1,5880},
+            {"motion.original.release",9360,1,2880}
+        };
+        for (const auto &v : voices) {
+            const auto &takes = InteractionSoundBank::takesForKey(QString::fromLatin1(v.id));
+            QCOMPARE(takes.size(), v.count);
+            for (const auto &take : takes) {
+                QCOMPARE(int(take.stereoPcm.size()), v.frames * 2);
+                if (v.lead >= 0)
+                    QCOMPARE(take.leadFrames, v.lead);
+                QVERIFY(take.leadFrames >= 0 && take.leadFrames < v.frames);
+            }
+        }
+    }
+
     void portableFeedbackHasBoundedNonSilentTransients() {
         for (const auto &key : {"typing.felt", "typing.walnut", "typing.laptop", "typing.typewriter",
                                 "click.quiet", "click.crisp", "click.trackpad",
@@ -413,6 +436,73 @@ class AudioTests : public QObject {
         for (float s : offBuf)
             offMax = std::max(offMax, std::abs(s));
         QCOMPARE(offMax, 0.0f);
+    }
+
+    void phase14SpeedTransitionAudioAndCameraClockContract() {
+        // 1. 2.0x sped-up segment followed by 1.0x normal-speed segment must render
+        //    exact continuous 1.0x sine wave samples without WSOLA bleed or phase offset.
+        constexpr int sr = 48000;
+        constexpr double freq = 440.0;
+        struct SineSource final : AudioSampleSource {
+            qint64 pos = 0;
+            void seek(double fileTime) override {
+                pos = std::llround(std::max(0.0, fileTime) * sr);
+            }
+            int read(float *out, int frames) override {
+                for (int i = 0; i < frames; ++i) {
+                    const double t = double(pos + i) / double(sr);
+                    out[i] = float(std::sin(2.0 * 3.14159265358979323846 * freq * t));
+                }
+                pos += frames;
+                return frames;
+            }
+        };
+
+        // Segment 0: output [0..1.0s] plays source [0..2.0s] at 2.0x
+        // Segment 1: output [1.0..2.0s] plays source [2.0..3.0s] at 1.0x
+        TimelineAudioTrackRenderer renderer(
+            track({{"fast", 0.0, 1.0, 0.0, 2.0, 2.0}, {"normal", 1.0, 1.0, 2.0, 1.0, 1.0}}),
+            std::make_unique<SineSource>(), sr, 1);
+        std::vector<float> out(sr * 2, 0.0f);
+        // Render in 512-frame blocks right across the 1.0s boundary (2.0x -> 1.0x).
+        for (int offset = 0; offset < sr * 2; offset += 512) {
+            const int n = std::min(512, sr * 2 - offset);
+            renderer.render(out.data() + offset, n);
+        }
+        // Every sample in the 1.0x segment [1.0..2.0s] must match sin(2*pi*440*(2.0 + dt)) exactly.
+        double maxErr = 0.0;
+        for (int i = 0; i < sr; ++i) {
+            const double expected =
+                std::sin(2.0 * 3.14159265358979323846 * freq * (2.0 + double(i) / double(sr)));
+            maxErr = std::max(maxErr, std::abs(double(out[sr + i]) - expected));
+        }
+        QVERIFY2(maxErr < 1e-4, qPrintable(QString::number(maxErr)));
+
+        // 2. ProjectTimelineMediaPlan cameraClockTransition auto-anchor clamps free-running
+        //    camera clock cleanly without mutating MediaReference::syncAnchors.
+        MediaManifest manifest;
+        manifest.screen.relativePath = QStringLiteral("media/screen.mp4");
+        MediaReference cam;
+        cam.relativePath = QStringLiteral("media/camera.mp4");
+        cam.startOffset = 0.0;
+        cam.sourceStartTime = 0.0;
+        cam.sourceEndTime = 12.0; // host stop > actual camera file end (10.0s) by 2.0s (<= 10s)
+        manifest.camera = cam;
+
+        const MediaTimeRange primaryRange = *MediaTimeRange::create(0.0, 12.0);
+        const MediaTimeRange cameraRange = *MediaTimeRange::create(0.0, 10.0);
+        ProjectTimelineMediaPlan plan(std::nullopt, manifest, primaryRange, std::nullopt,
+                                      cameraRange, std::nullopt, {}, {}, 8.0);
+        QVERIFY(manifest.camera->syncAnchors.isEmpty()); // authored reference untouched
+        QVERIFY(plan.camera.has_value());
+        // Before transition (t = 4.0s): 1:1 mapping -> sourceTime == 4.0s.
+        const auto tBefore = plan.camera->sourceTime(4.0);
+        QVERIFY(tBefore.has_value());
+        QVERIFY(std::abs(*tBefore - 4.0) < 1e-3);
+        // Near end (t = 11.9s): smoothly clamped inside [0..10.0s] instead of dropping out at 10.0s!
+        const auto tLate = plan.camera->sourceTime(11.9);
+        QVERIFY(tLate.has_value());
+        QVERIFY(*tLate > 8.0 && *tLate <= 10.0 + 1e-4);
     }
 };
 QTEST_GUILESS_MAIN(AudioTests)
